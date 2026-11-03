@@ -29,7 +29,7 @@ This overlay works around that cleanly: it **only reads your log file**, remembe
 | | |
 |---|---|
 | 🎯 **Game table** | Every player in your game, grouped by team and sorted by threat level |
-| 📊 **Computed ratios** | FKDR, WLR, KDR, finals, wins, games |
+| 📊 **Computed ratios** | FKDR, WLR, KDR, kills, finals, wins, games |
 | 🌈 **Colour coding** | From grey (beginner) to purple (sweat), based on FKDR |
 | ⚔️ **Live tracking** | Kills, final kills and beds broken during the game, eliminated players struck through |
 | 🗂️ **Local database** | Every `/stat` result is saved to `stats.db`, shareable with friends |
@@ -39,7 +39,7 @@ This overlay works around that cleanly: it **only reads your log file**, remembe
 | 🔍 **Log auto-detection** | Every version (1.8 → latest) and launcher: Minecraft, Forge, LabyMod, TLauncher, Lunar, Badlion, Feather, Prism, MultiMC, CurseForge, Modrinth… It follows the game you launch |
 | 🌍 **3 languages** | 🇬🇧 English, 🇫🇷 Français, 🇷🇺 Русский, switched with one click on the flag |
 | 🚨 **Cheat reports & trust** | Report a player for Movement, Combat or Other: 🟢 → 🟡 → 🟠 → 🔴 trust level, alert when a suspect joins |
-| 🌐 **Community database** | A Discord bot (`/report`) + server shared by everyone: the overlay shows the community trust level too |
+| 🌐 **Community database** | A Discord bot (`/report`) + server shared by everyone: trust levels **and stats** — every `/stat` done by anyone fills everyone's overlay |
 | 📸 **Evidence screenshots** | Your screen is captured automatically when an orange / red suspect kills you, or with one key |
 | 🏷️ **Tags and notes** | Mark players as ★ friend, ⚠ dangerous, ☠ cheater or ⚑ teamer, with your own notes |
 | 🔔 **Alerts** | Sound + banner when a sweat or a tagged player joins your waiting room |
@@ -138,7 +138,13 @@ With a community server, everyone shares the same trust levels: players report c
 
 <img src="assets/community.png" alt="Community trust levels in the overlay" width="560">
 
-In the overlay: **⚙ → Community database…** → paste the server address. The *Trust* column then shows the worst of your own reports and the community level; hover it for details.
+In the overlay: **⚙ → Community database…** → paste the server address. Then:
+
+- the *Trust* column shows the worst of your own reports and the community level (hover it for details);
+- your `/stat` results and the players you meet in games are shared, and the stats found by others land in **your** database automatically (refreshed every 5 minutes) — the screenshot above comes from an overlay that never typed `/stat`;
+- players the community is missing are added to your *to look up* queue, so lobbies fill the database quickly.
+
+Both can be turned off in ⚙. Shared stats can only go up (a fake can't lower someone's numbers) and moderators can delete them with `/mod clearstats`.
 
 To run your own server and Discord bot: **[docs/bot.md](docs/bot.md)**.
 

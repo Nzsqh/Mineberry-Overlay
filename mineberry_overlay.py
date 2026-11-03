@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 import urllib.request
+import uuid
 from pathlib import Path
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QLocale, QPoint, QPointF, QRect, Qt, QTimer, QUrl
@@ -32,7 +33,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QSizeGrip, QSlider, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-__version__ = "0.4.4"
+__version__ = "0.5.0"
 GITHUB_REPO = "Nzsqh/Mineberry-Overlay"
 IS_WINDOWS = sys.platform.startswith("win")
 
@@ -59,7 +60,7 @@ DEFAULT_CONFIG = {
     "language": "",            # "en", "fr" or "ru" (empty = system language)
     "theme": "dark",           # dark, midnight, berry, oled, glass
     "opacity": 0.92,
-    "window": {"x": 40, "y": 40, "w": 690, "h": 390},
+    "window": {"x": 40, "y": 40, "w": 740, "h": 390},
     "hidden_columns": ["kdr"],  # e.g. ["kdr", "met"]
     "stale_days": 7,           # after this, a player's stats need refreshing
     "capture_chat": True,      # writes every chat line to chat_capture.txt
@@ -71,7 +72,10 @@ DEFAULT_CONFIG = {
     "auto_screenshot": True,   # capture your screen when an orange/red suspect kills you
     "report_expire_days": 30,  # reports older than this no longer count
     "community_api": "",       # community trust server, e.g. "http://1.2.3.4:25571" (empty = off)
-    "community_refresh": 120,  # seconds before a player's community level is fetched again
+    "community_refresh": 300,  # seconds before a player's community data is fetched again (5 min)
+    "community_share": True,   # send your /stat results and the players you meet to the community server
+    "help_wanted": True,       # add players the community is looking for to your /stat queue
+    "client_id": "",           # random id of this overlay for the community server (created on first launch)
     "check_updates": True,
     "team_color_ignore": ["7", "f", "r"],  # colour codes that are not team colours
     # FKDR colour thresholds: [threshold, colour]
@@ -173,7 +177,8 @@ def load_config():
 # config.json if you add them yourself (to override the defaults).
 SAVED_KEYS = ("log_path", "username", "language", "theme", "opacity", "window", "hidden_columns",
               "stale_days", "capture_chat", "alert_fkdr", "alert_sound", "auto_hide", "hotkeys",
-              "check_updates", "auto_screenshot", "report_expire_days", "community_api")
+              "check_updates", "auto_screenshot", "report_expire_days", "community_api",
+              "community_share", "help_wanted", "client_id")
 
 
 def save_config(cfg):
@@ -531,6 +536,8 @@ class Tracker:
         self.captures = []              # (killer, reason) -> automatic screenshots
         self.community = {}             # name (lower) -> data from the community trust server
         self.saved = []                 # names whose /stat was just saved (for a notification)
+        self.seen_outbox = set()        # players met in games, to send to the community server
+        self.wanted = []                # players the community is looking for
         self.in_chat = False            # the previous log line was a chat message
         self.lines_read = 0
         self.chat_read = 0
@@ -575,6 +582,8 @@ class Tracker:
             self.game[key] = {"name": name, "kills": 0, "finals": 0, "beds": 0, "team": None,
                               "dead": False, "final_dead": False, "left": False, "alert": None}
             self.db.mark_seen(name)
+            if not self.is_me(name):
+                self.seen_outbox.add(name)
             self.check_alert(self.game[key])
         p = self.game[key]
         p["left"] = False
@@ -800,7 +809,7 @@ class Tracker:
                 **p,
                 "known": st.get("updated") is not None,
                 "fkdr": fkdr, "wlr": wlr, "kdr": kdr,
-                "s_finals": st.get("finals"), "s_wins": st.get("wins"), "s_games": st.get("games"),
+                "s_kills": st.get("kills"), "s_finals": st.get("finals"), "s_wins": st.get("wins"), "s_games": st.get("games"),
                 "met": st.get("seen_count") or 0,
                 "tag": st.get("tag"), "note": st.get("note"),
                 "my_kills": st.get("my_kills") or 0, "my_finals": st.get("my_finals") or 0,
@@ -826,19 +835,28 @@ class Tracker:
         return out
 
     def lookup_queue(self):
-        return self.db.to_lookup(self.cfg.get("stale_days", 7), me=self.username or None)
+        queue = self.db.to_lookup(self.cfg.get("stale_days", 7), me=self.username or None)
+        if self.cfg.get("help_wanted", True) and self.wanted:
+            limit_ts = time.time() - float(self.cfg.get("stale_days", 7)) * 86400
+            have = {n.lower() for n in queue}
+            for name in self.wanted:      # the community's wishes come after your own players
+                st = self.db.get(name) or {}
+                if name.lower() not in have and (st.get("updated") or 0) < limit_ts and not self.is_me(name):
+                    queue.append(name)
+                    have.add(name.lower())
+        return queue
 
 
 # --------------------------------------------------------------------------
 # Languages
 # --------------------------------------------------------------------------
 LANGUAGES = {"en": "English", "fr": "Français", "ru": "Русский"}
-COLUMN_KEYS = ["player", "trust", "fkdr", "wlr", "kdr", "finals", "wins", "games", "met", "game"]
+COLUMN_KEYS = ["player", "trust", "fkdr", "wlr", "kdr", "kills", "finals", "wins", "games", "met", "game"]
 THEME_KEYS = ["dark", "midnight", "berry", "oled", "glass"]
 
 TEXTS = {
     "en": {
-        "columns": {"player": "Player", "trust": "Trust", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "finals": "Finals",
+        "columns": {"player": "Player", "trust": "Trust", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "kills": "Kills", "finals": "Finals",
                     "wins": "Wins", "games": "Games", "met": "Met", "game": "Game"},
         "tip_log": "Choose the latest.log file", "tip_lang": "Language", "tip_settings": "Settings",
         "tip_compact": "Collapse / expand the table", "tip_minimize": "Minimize to the taskbar", "tip_close": "Close",
@@ -881,6 +899,8 @@ TEXTS = {
         "c_you_on": "You → them: {k} kills, {f} finals", "c_them_on": "Them → you: {k} kills, {f} finals",
         "c_note": "Note", "c_note_ph": "e.g. rushes mid, great bridger, teams with…",
         "c_save": "Save", "c_close": "Close",
+        "m_share": "Share my /stat results and the players I meet",
+        "m_help_wanted": "Help fill the database (add wanted players to my queue)",
         "m_log": "Game log", "m_log_auto": "Automatic (follows the game you launch)",
         "m_log_now": "being written now", "m_log_age": "last written {age} ago",
         "m_log_none": "No game log found", "m_log_browse": "Choose a file…",
@@ -910,7 +930,7 @@ TEXTS = {
         "p_since": "Since {date}: +{finals} finals · +{wins} wins · +{games} games · FKDR {a} → {b} · WLR {c} → {d}",
     },
     "fr": {
-        "columns": {"player": "Joueur", "trust": "Confiance", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "finals": "Finals",
+        "columns": {"player": "Joueur", "trust": "Confiance", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "kills": "Kills", "finals": "Finals",
                     "wins": "Wins", "games": "Games", "met": "Vu", "game": "Partie"},
         "tip_log": "Choisir le fichier latest.log", "tip_lang": "Langue", "tip_settings": "Réglages",
         "tip_compact": "Replier / déplier le tableau", "tip_minimize": "Réduire dans la barre des tâches", "tip_close": "Fermer",
@@ -953,6 +973,8 @@ TEXTS = {
         "c_you_on": "Toi → lui : {k} kills, {f} finals", "c_them_on": "Lui → toi : {k} kills, {f} finals",
         "c_note": "Note", "c_note_ph": "ex : rush mid, bon bridger, team avec…",
         "c_save": "Enregistrer", "c_close": "Fermer",
+        "m_share": "Partager mes /stat et les joueurs que je croise",
+        "m_help_wanted": "Aider à remplir la base (ajouter les joueurs recherchés à ma file)",
         "m_log": "Log du jeu", "m_log_auto": "Automatique (suit le jeu que tu lances)",
         "m_log_now": "en cours d'écriture", "m_log_age": "modifié il y a {age}",
         "m_log_none": "Aucun log de jeu trouvé", "m_log_browse": "Choisir un fichier…",
@@ -982,7 +1004,7 @@ TEXTS = {
         "p_since": "Depuis le {date} : +{finals} finals · +{wins} wins · +{games} parties · FKDR {a} → {b} · WLR {c} → {d}",
     },
     "ru": {
-        "columns": {"player": "Игрок", "trust": "Доверие", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "finals": "Финалы",
+        "columns": {"player": "Игрок", "trust": "Доверие", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "kills": "Убийства", "finals": "Финалы",
                     "wins": "Победы", "games": "Игры", "met": "Встр.", "game": "Матч"},
         "tip_log": "Выбрать файл latest.log", "tip_lang": "Язык", "tip_settings": "Настройки",
         "tip_compact": "Скрыть / показать таблицу", "tip_minimize": "Свернуть в панель задач", "tip_close": "Закрыть",
@@ -1026,6 +1048,8 @@ TEXTS = {
         "c_you_on": "Ты → он: убийства {k}, финалы {f}", "c_them_on": "Он → ты: убийства {k}, финалы {f}",
         "c_note": "Заметка", "c_note_ph": "например: рашит мид, хорошо бриджит, тимится с…",
         "c_save": "Сохранить", "c_close": "Закрыть",
+        "m_share": "Делиться моими /stat и встреченными игроками",
+        "m_help_wanted": "Помогать заполнять базу (добавлять нужных игроков в мою очередь)",
         "m_log": "Лог игры", "m_log_auto": "Автоматически (следит за запущенной игрой)",
         "m_log_now": "пишется сейчас", "m_log_age": "изменён {age} назад",
         "m_log_none": "Логи игры не найдены", "m_log_browse": "Выбрать файл…",
@@ -1377,6 +1401,19 @@ class UpdateChecker:
         return self.state == "done" and self.latest and version_tuple(self.latest) > version_tuple(__version__)
 
 
+def merge_shared_stats(db, pl):
+    """Shared stats newer than yours go into your own database. -> True if saved"""
+    sh = pl.get("shared")
+    if not sh or not isinstance(sh.get("stats"), dict):
+        return False
+    mine = db.get(pl["name"]) or {}
+    if (mine.get("updated") or 0) >= (sh.get("updated") or 0):
+        return False
+    db.save_stats(sh.get("display") or pl["name"], {k: int(sh["stats"].get(k) or 0) for k in STAT_KEYS},
+                  sh.get("ranks") or {}, ts=sh["updated"])
+    return True
+
+
 class CommunityClient:
     """Fetches trust levels from the community server in a background thread."""
 
@@ -1387,6 +1424,10 @@ class CommunityClient:
         self.results = None      # list of player dicts, picked up by the UI thread
         self.error = False
         self.last_try = 0.0
+        self.pushing = False
+        self.last_push = 0.0
+        self.wanted_result = None
+        self.last_wanted = 0.0
 
     def set_url(self, url):
         self.url = (url or "").strip().rstrip("/")
@@ -1419,6 +1460,45 @@ class CommunityClient:
             self.error = True
         finally:
             self.busy = False
+
+    def _request(self, path, payload=None):
+        data = json.dumps(payload).encode() if payload is not None else None
+        req = urllib.request.Request(f"{self.url}{path}", data=data, headers={
+            "User-Agent": "MineBerryOverlay", "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            return json.load(resp)
+
+    def push(self, client, stats, seen):
+        """Sends /stat results and players met in games (background thread)."""
+        if not self.url or self.pushing or not (stats or seen):
+            return
+        self.pushing = True
+        self.last_push = time.time()
+
+        def run():
+            try:
+                for i in range(0, len(stats), 20):
+                    self._request("/api/stats", {"client": client, "players": stats[i:i + 20]})
+                seen_list = sorted(seen)
+                for i in range(0, len(seen_list), 50):
+                    self._request("/api/seen", {"client": client, "names": seen_list[i:i + 50]})
+            except Exception:
+                self.error = True
+            finally:
+                self.pushing = False
+        threading.Thread(target=run, daemon=True).start()
+
+    def fetch_wanted(self):
+        if not self.url:
+            return
+        self.last_wanted = time.time()
+
+        def run():
+            try:
+                self.wanted_result = self._request("/api/wanted?limit=20").get("names", [])
+            except Exception:
+                pass
+        threading.Thread(target=run, daemon=True).start()
 
     def ping(self):
         """Blocking check used when the address is changed. -> service info or None"""
@@ -1669,8 +1749,12 @@ class Overlay(QWidget):
         self.manual_update_check = False
         self.lang = cfg.get("language") if cfg.get("language") in LANGUAGES else system_language()
         self.hotkeys = WinHotkeys()
+        if not cfg.get("client_id"):
+            cfg["client_id"] = uuid.uuid4().hex
+            save_config(cfg)
         self.community = CommunityClient()
         self.community.set_url(cfg.get("community_api"))
+        self.share_outbox = set()
 
         self.setWindowTitle("MineBerry Overlay")
         # A normal top-level window (not Qt.Tool): it gets a taskbar button and can be minimized.
@@ -1780,7 +1864,7 @@ class Overlay(QWidget):
         lay.addWidget(self.footer)
 
         w = cfg.get("window", {})
-        self.setGeometry(w.get("x", 40), w.get("y", 40), w.get("w", 690), w.get("h", 390))
+        self.setGeometry(w.get("x", 40), w.get("y", 40), w.get("w", 740), w.get("h", 390))
         self.setWindowOpacity(cfg.get("opacity", 0.92))
 
         self.peeking = False
@@ -1911,6 +1995,12 @@ class Overlay(QWidget):
         state = ("✓ " if self.community.url and not self.community.error else
                  "⚠ " if self.community.url else "")
         m.addAction(state + self.t("m_community")).triggered.connect(self.set_community)
+        if self.community.url:
+            for key, label in (("community_share", "m_share"), ("help_wanted", "m_help_wanted")):
+                act = m.addAction(self.t(label))
+                act.setCheckable(True)
+                act.setChecked(bool(self.cfg.get(key, True)))
+                act.triggered.connect(lambda _=False, k=key: self.set_cfg(k, not self.cfg.get(k, True)))
         m.addSeparator()
         m.addAction(self.t("m_updates")).triggered.connect(self.check_updates_now)
         m.addAction(f'{self.t("m_github")} · v{__version__}').triggered.connect(
@@ -2067,8 +2157,8 @@ class Overlay(QWidget):
         elif int(time.time() * 4) % 20 == 0:
             self.refresh_status()
         self.follow_game_log()
+        self.handle_saved()          # before handle_community, so new /stat results leave right away
         self.handle_community()
-        self.handle_saved()
         self.handle_alerts()
         self.handle_captures()
         self.handle_updates()
@@ -2115,15 +2205,47 @@ class Overlay(QWidget):
         c = self.community
         if not c.url:
             return
+        refresh_every = float(self.cfg.get("community_refresh") or 300)
         if c.results is not None:
             for pl in c.results:
                 self.tracker.community[pl["name"].lower()] = pl
+                self.merge_shared(pl)
             c.results = None
             self.tracker.recheck_alerts()
             self.refresh()
         if not c.busy and time.time() - c.last_try > (30 if c.error else 2):
             names = [p["name"] for p in self.tracker.game.values()]
-            c.fetch(c.wanted(names, float(self.cfg.get("community_refresh") or 120)))
+            c.fetch(c.wanted(names, refresh_every))
+        # send what you collected, every 30 s at most
+        if self.cfg.get("community_share", True) and not c.pushing and (
+                time.time() - c.last_push > 30 or (self.share_outbox and time.time() - c.last_push > 3)):
+            stats = [self.stat_payload(n) for n in self.share_outbox]
+            stats = [x for x in stats if x]
+            seen = set(self.tracker.seen_outbox)
+            if stats or seen:
+                self.share_outbox.clear()
+                self.tracker.seen_outbox.clear()
+                c.push(self.cfg["client_id"], stats, seen)
+        # the community's wish list, every 5 min
+        if c.wanted_result is not None:
+            self.tracker.wanted = c.wanted_result
+            c.wanted_result = None
+            self.refresh()
+        if self.cfg.get("help_wanted", True) and time.time() - c.last_wanted > refresh_every:
+            c.fetch_wanted()
+
+    def merge_shared(self, pl):
+        merge_shared_stats(self.tracker.db, pl)
+
+    def stat_payload(self, name):
+        st = self.tracker.db.get(name)
+        if not st or st.get("updated") is None:
+            return None
+        try:
+            ranks = json.loads(st.get("ranks") or "{}")
+        except ValueError:
+            ranks = {}
+        return {"name": st.get("display") or name, "stats": {k: st.get(k) or 0 for k in STAT_KEYS}, "ranks": ranks}
 
     def set_community(self):
         url, ok = QInputDialog.getText(self, self.t("d_community_title"), self.t("d_community_text"),
@@ -2213,6 +2335,7 @@ class Overlay(QWidget):
 
     def handle_saved(self):
         if self.tracker.saved:
+            self.share_outbox.update(self.tracker.saved)    # your /stat results go to the community
             names = ", ".join(self.tracker.saved[-3:])
             self.tracker.saved.clear()
             self.show_toast(self.t("t_stat_saved", names=names), color="#81c995", ms=4000)
@@ -2303,7 +2426,7 @@ class Overlay(QWidget):
                 name = name + "  ⇠"
             game = f'{r["kills"]}k {r["finals"]}f' + (f' {r["beds"]}🛏' if r["beds"] else "")
             values = {"player": name, "fkdr": fmt(r["fkdr"]), "wlr": fmt(r["wlr"]), "kdr": fmt(r["kdr"]),
-                      "finals": fmt_int(r["s_finals"], sep), "wins": fmt_int(r["s_wins"], sep),
+                      "kills": fmt_int(r["s_kills"], sep), "finals": fmt_int(r["s_finals"], sep), "wins": fmt_int(r["s_wins"], sep),
                       "games": fmt_int(r["s_games"], sep), "met": f'{r["met"]}×', "game": game,
                       "trust": "●" + (f' {REPORT_REASONS.get(r["trust_reason"], "")}' if r["trust"] else "")}
             for c, key in enumerate(COLUMN_KEYS):
@@ -2490,6 +2613,9 @@ def main():
     args = ap.parse_args()
 
     cfg = load_config()
+    if not cfg.get("client_id"):
+        cfg["client_id"] = uuid.uuid4().hex
+        save_config(cfg)
     if args.lang:
         cfg["language"] = args.lang
     if not CONFIG_PATH.exists():

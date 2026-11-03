@@ -154,6 +154,40 @@ def register_commands(bot):
             return
         await interaction.response.send_message(embed=trust_embed(bot.store.trust(player)), ephemeral=True)
 
+    @tree.command(name="stats", description="BedWars stats shared by overlay users")
+    @app_commands.describe(player="Minecraft username")
+    async def stats(interaction: discord.Interaction, player: str):
+        if not valid_name(player):
+            await interaction.response.send_message(ERRORS["invalid_name"], ephemeral=True)
+            return
+        sh = bot.store.shared_stats(player)
+        if not sh:
+            await interaction.response.send_message(
+                f"No shared stats for **{player}** yet. Someone with the overlay just has to `/stat {player}` in a BedWars lobby.",
+                ephemeral=True)
+            return
+        st, t = sh["stats"], bot.store.trust(player)
+        ratio = lambda a, b: f"{a / b:.2f}" if b else f"{a:.2f}"
+        e = discord.Embed(title=f'{sh["display"]} — BedWars', color=LEVELS[t["level"]][1])
+        e.add_field(name="FKDR", value=ratio(st["finals"], st["final_deaths"]))
+        e.add_field(name="WLR", value=ratio(st["wins"], st["games"] - st["wins"]))
+        e.add_field(name="KDR", value=ratio(st["kills"], st["deaths"]))
+        e.add_field(name="Kills", value=f'{st["kills"]:,}')
+        e.add_field(name="Final kills", value=f'{st["finals"]:,}')
+        e.add_field(name="Wins / games", value=f'{st["wins"]:,} / {st["games"]:,}')
+        e.add_field(name="Beds broken", value=f'{st["beds"]:,}')
+        e.add_field(name="Trust", value=f'{LEVELS[t["level"]][0]} ({t["reporters"]} reporter(s))')
+        e.set_footer(text=f'Updated {dt.datetime.fromtimestamp(sh["updated"], dt.timezone.utc):%Y-%m-%d %H:%M} UTC · '
+                          f'confirmed by {sh["confirmations"]} overlay(s)')
+        await interaction.response.send_message(embed=e, ephemeral=True)
+
+    @tree.command(name="wanted", description="Players seen in games whose stats are missing: /stat them in the lobby!")
+    async def wanted(interaction: discord.Interaction):
+        names = bot.store.wanted(25)
+        await interaction.response.send_message(
+            ("Players to `/stat` in a BedWars lobby:\n" + ", ".join(f"`{n}`" for n in names)) if names
+            else "Nothing wanted right now, the database is up to date 🎉", ephemeral=True)
+
     @tree.command(name="unreport", description="Remove your reports on a player")
     @app_commands.describe(player="Minecraft username")
     async def unreport(interaction: discord.Interaction, player: str):
@@ -181,6 +215,12 @@ def register_commands(bot):
     async def mod_clear(interaction: discord.Interaction, player: str):
         n = bot.store.clear_player(player)
         await interaction.response.send_message(f"{n} report(s) on {player} deleted.", ephemeral=True)
+
+    @mod.command(name="clearstats", description="Delete the shared stats of a player (e.g. fake numbers)")
+    async def mod_clearstats(interaction: discord.Interaction, player: str):
+        n = bot.store.clear_stats(player)
+        await interaction.response.send_message(f"Shared stats of {player} deleted." if n else "No shared stats.",
+                                                ephemeral=True)
 
     @mod.command(name="block", description="Stop a member from reporting and delete their reports")
     async def mod_block(interaction: discord.Interaction, member: discord.User):

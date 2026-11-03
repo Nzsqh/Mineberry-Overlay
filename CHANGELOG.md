@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.5.0] - 2026-11-03
+
+### Added
+- **Kills** column (total kills from `/stat`).
+- Community sharing: your `/stat` results and the players you meet in games are sent to the community server, and the stats others found are added to your database automatically, every 5 minutes.
+- Community *wanted* list: players seen in games with no fresh stats are added to everyone's `/stat` queue.
+- Settings to turn sharing and the wanted list off.
+- Server: `POST /api/stats`, `POST /api/seen`, `GET /api/wanted`, shared stats in `/api/trust`; stats are refused if lower than the stored ones and count confirmations from different overlays; rate limit per IP.
+- Bot: `/stats`, `/wanted` and `/mod clearstats`.
+
 ## [0.4.4] - 2026-11-03
 
 ### Added

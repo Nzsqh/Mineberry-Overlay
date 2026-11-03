@@ -3,7 +3,7 @@
 The `bot/` folder contains **one Python program** that runs two things:
 
 - a **Discord bot** where players report cheaters with `/report`,
-- a small **read-only web API** the overlay reads trust levels from.
+- a small **web API** the overlays read trust levels and shared stats from, and send their `/stat` results and the players they meet to.
 
 ```
  Discord                          Your host (e.g. SparkedHost)              Players' overlays
@@ -12,7 +12,16 @@ The `bot/` folder contains **one Python program** that runs two things:
  (with a screenshot)              (counts distinct reporters)                    🟢 🟡 🟠 🔴
 ```
 
-Reports are only made through Discord, so every reporter is a real Discord account. The overlay never sends anything: it has no key, no password, and can't be used to spam reports.
+Reports are only made through Discord, so every reporter is a real Discord account: the API has no way to create a report.
+
+## Shared stats
+
+Overlays send the results of the `/stat` their players type, and the names of players met in games. The server keeps the most recent numbers for each player and gives them back to every overlay, so a `/stat` done by anyone fills everyone's database.
+
+- **Stats only go up**: a submission lower than what is stored is refused, so nobody can lower someone's stats.
+- **Confirmations**: when another overlay sends the same numbers, the record is confirmed (shown by `/stats`).
+- **Wanted list**: players seen in games in the last 3 days, with no stats or stats older than 7 days. Overlays add them to their `/stat` queue, and `/wanted` shows it on Discord.
+- Rate limit: 120 POST requests per hour per IP. Moderators delete fake numbers with `/mod clearstats`.
 
 ## How the trust level works
 
@@ -39,8 +48,11 @@ All of these numbers are in `config.json`.
 | `/report player reason [proof] [comment]` | everyone | Report a player. Reason: 🏃 Movement, ⚔ Combat, ❔ Other. Attach a screenshot or clip as proof. |
 | `/trust player` | everyone | See a player's level and reasons. |
 | `/unreport player` | everyone | Remove your own reports on a player. |
+| `/stats player` | everyone | BedWars stats shared by overlay users (FKDR, WLR, kills…). |
+| `/wanted` | everyone | Players seen in games whose stats are missing: `/stat` them in a lobby. |
 | `/mod reports player` | moderators | Latest reports with who reported, comments and proofs. |
 | `/mod clear player` | moderators | Delete every report on a player (e.g. after an appeal). |
+| `/mod clearstats player` | moderators | Delete a player's shared stats (e.g. fake numbers). |
 | `/mod block member` | moderators | Stop someone from reporting and delete their reports. |
 | `/mod unblock member` | moderators | Allow them to report again. |
 
@@ -108,10 +120,13 @@ The overlay then shows, for each player, the **worst** of your own reports and t
 | Request | Answer |
 |---|---|
 | `GET /` | service info and totals |
-| `GET /api/trust/{name}` | `{"name", "level", "reporters", "reasons", "main", "last_report"}` |
+| `GET /api/trust/{name}` | `{"name", "level", "reporters", "reasons", "main", "last_report", "shared"}` (`shared` = stats or `null`) |
 | `GET /api/trust?names=a,b,c` | `{"players": [...]}`, up to 32 names |
+| `GET /api/wanted?limit=20` | `{"names": [...]}` |
+| `POST /api/stats` | body `{"client", "players": [{"name", "stats", "ranks"}]}`, up to 20 → result per player: `new`, `confirmed`, `updated`, `older`, `invalid` |
+| `POST /api/seen` | body `{"client", "names": [...]}`, up to 50 |
 
-The API is read-only and never exposes who reported whom.
+The API never exposes who reported whom, nor which overlay sent which stats.
 
 ## Good practice
 

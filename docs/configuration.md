@@ -14,7 +14,7 @@
 | `window` | `{x, y, w, h}` | Position and size, remembered on close. |
 | `stale_days` | `7` | After this many days, a player goes back into the `/stat` queue. |
 | `capture_chat` | `true` | Copies chat to `chat_capture.txt` (useful for calibration). |
-| `hidden_columns` | `["kdr"]` | Columns to hide: `trust`, `fkdr`, `wlr`, `kdr`, `finals`, `wins`, `games`, `met`, `game`. Also by right-clicking the column titles. |
+| `hidden_columns` | `["kdr"]` | Columns to hide: `trust`, `fkdr`, `wlr`, `kdr`, `kills`, `finals`, `wins`, `games`, `met`, `game`. Also by right-clicking the column titles. |
 | `alert_fkdr` | `3.0` | Alert when a player with at least this FKDR joins. `0` turns FKDR alerts off. |
 | `alert_sound` | `true` | Play a sound with alerts. |
 | `auto_hide` | `false` | Hide the overlay when Minecraft isn't the active window (Windows). |
@@ -23,7 +23,10 @@
 | `auto_screenshot` | `true` | Capture your screen when an orange / red suspect kills you. |
 | `report_expire_days` | `30` | Reports older than this no longer count towards the trust level. |
 | `community_api` | `""` | Address of a community trust server, e.g. `"http://1.2.3.4:25571"`. Also in ⚙ → Community database. See [bot.md](bot.md). |
-| `community_refresh` | `120` | Seconds before a player's community level is fetched again. |
+| `community_refresh` | `300` | Seconds before a player's community data (trust + shared stats) is fetched again, and between two refreshes of the wanted list. |
+| `community_share` | `true` | Send your `/stat` results and the players you meet in games to the community server. |
+| `help_wanted` | `true` | Add players the community is looking for to your `/stat` queue. |
+| `client_id` | random | Anonymous id of your overlay for the community server (counts confirmations). Created on first launch. |
 | `check_updates` | `true` | Check GitHub for a new version on launch. |
 | `team_color_ignore` | `["7", "f", "r"]` | Minecraft colour codes that are not team colours (grey, white, reset). |
 

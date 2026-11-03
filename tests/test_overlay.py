@@ -377,3 +377,30 @@ def test_modern_log_format_is_read(cfg, db, tmp_path):
         encoding="utf-8")
     tr = replay(cfg, db, log)
     assert tr.username == "xNzsqh_" and db.get("Modern_1")["finals"] == 4
+
+
+# -- sharing with the community server ---------------------------------------------------
+def test_seen_players_go_to_outbox(cfg, db):
+    tr = replay(cfg, db)
+    assert tr.seen_outbox == {"yoelMC", "Sweaty_God", "NoobDu93", "Inconnu_42", "PvPmaster"}   # not you
+
+
+def test_wanted_players_join_the_queue(cfg, db):
+    tr = replay(cfg, db)
+    tr.wanted = ["Stranger1", "yoelMC", "PvPmaster", "xNzsqh_"]
+    q = tr.lookup_queue()
+    assert q[:2] == ["PvPmaster", "Inconnu_42"] or set(q[:2]) == {"PvPmaster", "Inconnu_42"}
+    assert "Stranger1" in q and "yoelMC" not in q and q.count("PvPmaster") == 1 and "xNzsqh_" not in q
+    cfg["help_wanted"] = False
+    assert "Stranger1" not in tr.lookup_queue()
+
+
+def test_merge_shared_stats(db):
+    shared = {"name": "Friendly", "shared": {"display": "Friendly", "updated": 2000.0, "ranks": {"wins": 5},
+                                             "stats": {k: 7 for k in mo.STAT_KEYS}}}
+    assert mo.merge_shared_stats(db, shared) is True
+    assert db.get("friendly")["wins"] == 7 and db.get("friendly")["updated"] == 2000.0
+    shared["shared"]["updated"] = 1000.0            # older than what we have: ignored
+    shared["shared"]["stats"]["wins"] = 99
+    assert mo.merge_shared_stats(db, shared) is False and db.get("Friendly")["wins"] == 7
+    assert mo.merge_shared_stats(db, {"name": "X1", "shared": None}) is False
