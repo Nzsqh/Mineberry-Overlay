@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QSizeGrip, QSlider, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 GITHUB_REPO = "Nzsqh/Mineberry-Overlay"
 IS_WINDOWS = sys.platform.startswith("win")
 
@@ -67,7 +67,8 @@ DEFAULT_CONFIG = {
     "alert_fkdr": 3.0,         # alert when a player at or above this FKDR joins (0 = off)
     "alert_sound": True,
     "auto_hide": False,        # hide the overlay when Minecraft isn't the active window (Windows)
-    "game_window_keywords": ["Minecraft", "Lunar Client", "Badlion"],
+    "game_window_keywords": ["Minecraft", "Lunar Client", "Badlion", "Feather", "LabyMod"],
+    "game_click_through": True,  # clicks go through the overlay while Minecraft is the active window (Windows)
     "hotkeys": {"toggle": "Insert", "click_through": "Home", "screenshot": "End"},  # Windows only
     "auto_screenshot": True,   # capture your screen when an orange/red suspect kills you
     "report_expire_days": 30,  # reports older than this no longer count
@@ -178,7 +179,7 @@ def load_config():
 SAVED_KEYS = ("log_path", "username", "language", "theme", "opacity", "window", "hidden_columns",
               "stale_days", "capture_chat", "alert_fkdr", "alert_sound", "auto_hide", "hotkeys",
               "check_updates", "auto_screenshot", "report_expire_days", "community_api",
-              "community_share", "help_wanted", "client_id")
+              "community_share", "help_wanted", "client_id", "game_click_through")
 
 
 def save_config(cfg):
@@ -899,6 +900,8 @@ TEXTS = {
         "c_you_on": "You → them: {k} kills, {f} finals", "c_them_on": "Them → you: {k} kills, {f} finals",
         "c_note": "Note", "c_note_ph": "e.g. rushes mid, great bridger, teams with…",
         "c_save": "Save", "c_close": "Close",
+        "m_game_click": "Let clicks through while I play (hold Ctrl to use the overlay)",
+        "t_in_game": "🎮 In game, your clicks go through the overlay. Hold Ctrl over it to use it.",
         "m_share": "Share my /stat results and the players I meet",
         "m_help_wanted": "Help fill the database (add wanted players to my queue)",
         "m_log": "Game log", "m_log_auto": "Automatic (follows the game you launch)",
@@ -973,6 +976,8 @@ TEXTS = {
         "c_you_on": "Toi → lui : {k} kills, {f} finals", "c_them_on": "Lui → toi : {k} kills, {f} finals",
         "c_note": "Note", "c_note_ph": "ex : rush mid, bon bridger, team avec…",
         "c_save": "Enregistrer", "c_close": "Fermer",
+        "m_game_click": "Laisser passer les clics pendant que je joue (Ctrl pour utiliser l'overlay)",
+        "t_in_game": "🎮 En jeu, tes clics passent à travers l'overlay. Maintiens Ctrl dessus pour l'utiliser.",
         "m_share": "Partager mes /stat et les joueurs que je croise",
         "m_help_wanted": "Aider à remplir la base (ajouter les joueurs recherchés à ma file)",
         "m_log": "Log du jeu", "m_log_auto": "Automatique (suit le jeu que tu lances)",
@@ -1048,6 +1053,8 @@ TEXTS = {
         "c_you_on": "Ты → он: убийства {k}, финалы {f}", "c_them_on": "Он → ты: убийства {k}, финалы {f}",
         "c_note": "Заметка", "c_note_ph": "например: рашит мид, хорошо бриджит, тимится с…",
         "c_save": "Сохранить", "c_close": "Закрыть",
+        "m_game_click": "Пропускать клики во время игры (Ctrl — чтобы пользоваться оверлеем)",
+        "t_in_game": "🎮 В игре клики проходят сквозь оверлей. Держи Ctrl над ним, чтобы им пользоваться.",
         "m_share": "Делиться моими /stat и встреченными игроками",
         "m_help_wanted": "Помогать заполнять базу (добавлять нужных игроков в мою очередь)",
         "m_log": "Лог игры", "m_log_auto": "Автоматически (следит за запущенной игрой)",
@@ -1341,23 +1348,28 @@ class WinHotkeys(QAbstractNativeEventFilter):
         return False, 0
 
 
-def foreground_is_game(keywords):
-    """True if the active window is Minecraft (or one of our own windows)."""
+def foreground_window(keywords):
+    """-> "self" (one of our windows), "game" (Minecraft) or "other". Always "self" off Windows."""
     if not IS_WINDOWS:
-        return True
+        return "self"
     user32 = ctypes.windll.user32
     hwnd = user32.GetForegroundWindow()
     if not hwnd:
-        return True
+        return "other"
     pid = ctypes.wintypes.DWORD()
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     if pid.value == os.getpid():
-        return True
+        return "self"
     length = user32.GetWindowTextLengthW(hwnd)
     buf = ctypes.create_unicode_buffer(length + 1)
     user32.GetWindowTextW(hwnd, buf, length + 1)
     title = buf.value.lower()
-    return any(k.lower() in title for k in keywords)
+    return "game" if any(k.lower() in title for k in keywords) else "other"
+
+
+def foreground_is_game(keywords):
+    """True if the active window is Minecraft (or one of our own windows)."""
+    return foreground_window(keywords) in ("self", "game")
 
 
 def play_alert():
@@ -1761,6 +1773,7 @@ class Overlay(QWidget):
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setWindowIcon(app_icon())
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)   # showing the overlay never takes focus from the game
         self.setFont(QFont("Segoe UI", 9))
 
         outer = QVBoxLayout(self)
@@ -1868,6 +1881,7 @@ class Overlay(QWidget):
         self.setWindowOpacity(cfg.get("opacity", 0.92))
 
         self.peeking = False
+        self.in_game = False
         self.setup_tray()
         self.apply_theme()
         self.apply_columns()
@@ -1964,6 +1978,11 @@ class Overlay(QWidget):
         m.addMenu(self.columns_menu(m))
         m.addSeparator()
 
+        if IS_WINDOWS:
+            act = m.addAction(self.t("m_game_click"))
+            act.setCheckable(True)
+            act.setChecked(bool(self.cfg.get("game_click_through", True)))
+            act.triggered.connect(lambda: self.set_cfg("game_click_through", not self.cfg.get("game_click_through", True)))
         act = m.addAction(self.t("m_click_through"))
         act.setCheckable(True)
         act.setChecked(self.click_through)
@@ -2059,7 +2078,7 @@ class Overlay(QWidget):
     def set_click_through(self, on):
         self.click_through = on
         self.peeking = False
-        self.set_input_transparent(on)
+        self.update_input()
         if not self.user_hidden and not self.auto_hidden:
             self.show()
         key = (self.cfg.get("hotkeys") or {}).get("click_through")
@@ -2070,6 +2089,14 @@ class Overlay(QWidget):
         if getattr(self, "tray_click", None):
             self.tray_click.setChecked(on)
         self.refresh_status()
+
+    def update_input(self):
+        """Clicks go through the overlay when click-through is on, or while you play
+        (Minecraft is the active window) — unless you hold Ctrl over it."""
+        want = (self.click_through or self.in_game) and not self.peeking
+        if want != getattr(self, "_input_transparent", False):
+            self._input_transparent = want
+            self.set_input_transparent(want)
 
     def set_input_transparent(self, on):
         """Lets mouse clicks go through the overlay (or not)."""
@@ -2089,9 +2116,26 @@ class Overlay(QWidget):
             self.show()
 
     def check_peek(self):
-        """While click-through is on, holding Ctrl over the overlay makes it clickable
-        again until the mouse leaves it."""
-        if not self.click_through or not self.isVisible():
+        """While clicks go through the overlay, holding Ctrl over it makes it clickable
+        again until the mouse leaves it. Also follows whether Minecraft is the active window."""
+        if not self.isVisible():
+            return
+        if IS_WINDOWS and self.cfg.get("game_click_through", True):
+            fg = foreground_window(self.cfg.get("game_window_keywords") or [])
+            in_game = fg == "game" or (fg == "self" and self.in_game and self.peeking)
+            if in_game != self.in_game:
+                self.in_game = in_game
+                if in_game and not getattr(self, "_told_in_game", False):
+                    self._told_in_game = True
+                    self.show_toast(self.t("t_in_game"))
+                self.update_input()
+        elif self.in_game:
+            self.in_game = False
+            self.update_input()
+        if not (self.click_through or self.in_game):
+            if self.peeking:
+                self.peeking = False
+                self.update_input()
             return
         over = self.frameGeometry().contains(QCursor.pos())
         if IS_WINDOWS:
@@ -2100,11 +2144,11 @@ class Overlay(QWidget):
             ctrl = bool(QGuiApplication.queryKeyboardModifiers() & Qt.ControlModifier)
         if not self.peeking and over and ctrl:
             self.peeking = True
-            self.set_input_transparent(False)
+            self.update_input()
             self.refresh_status()
         elif self.peeking and not over:
             self.peeking = False
-            self.set_input_transparent(True)
+            self.update_input()
             self.refresh_status()
 
     def setup_tray(self):

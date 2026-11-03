@@ -180,6 +180,8 @@ Your friend sends you their `stats.db`, you pick **⚙ → Import a friend's dat
 
 ### Shortcuts, click-through and auto-hide *(Windows)*
 
+While Minecraft is the active window, **your clicks always go through the overlay**, so it never steals the mouse from the game. To use the overlay in game, **hold Ctrl** over it (or alt-tab). This can be turned off in ⚙.
+
 - `Insert` shows or hides the overlay, even while you're in game.
 - `Home` toggles **click-through**: the overlay stays visible but your clicks go to the game behind it. To click the overlay again, **hold Ctrl over it**, press `Home`, or use the **tray icon** next to the clock.
 - **⚙ → Hide when Minecraft isn't focused** hides the overlay as soon as you alt-tab.

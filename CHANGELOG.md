@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.5.1] - 2026-11-03
+
+### Fixed
+- Clicking in Minecraft could hit the overlay (the game parks the hidden cursor in the middle of its window), which took the focus and released the mouse. While Minecraft is the active window, clicks now go through the overlay; hold **Ctrl** over it to use it.
+- Showing the overlay no longer takes the focus away from the game.
+
+### Added
+- Setting **⚙ → Let clicks through while I play** (on by default, Windows).
+- Feather and LabyMod window titles are recognised as the game.
+
 ## [0.5.0] - 2026-11-03
 
 ### Added

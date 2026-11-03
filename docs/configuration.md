@@ -17,8 +17,9 @@
 | `hidden_columns` | `["kdr"]` | Columns to hide: `trust`, `fkdr`, `wlr`, `kdr`, `kills`, `finals`, `wins`, `games`, `met`, `game`. Also by right-clicking the column titles. |
 | `alert_fkdr` | `3.0` | Alert when a player with at least this FKDR joins. `0` turns FKDR alerts off. |
 | `alert_sound` | `true` | Play a sound with alerts. |
+| `game_click_through` | `true` | While Minecraft is the active window, clicks go through the overlay (hold Ctrl over it to use it). Windows. |
 | `auto_hide` | `false` | Hide the overlay when Minecraft isn't the active window (Windows). |
-| `game_window_keywords` | `["Minecraft", "Lunar Client", "Badlion"]` | Window title words that count as "the game" for `auto_hide`. Add yours if your launcher has another title. |
+| `game_window_keywords` | `["Minecraft", "Lunar Client", "Badlion", "Feather", "LabyMod"]` | Window title words that count as "the game" for `auto_hide`. Add yours if your launcher has another title. |
 | `hotkeys` | `{"toggle": "Insert", "click_through": "Home", "screenshot": "End"}` | Global shortcuts (Windows). Examples: `"F10"`, `"Ctrl+Shift+O"`, `"Alt+Numpad1"`. Restart the overlay after a change. |
 | `auto_screenshot` | `true` | Capture your screen when an orange / red suspect kills you. |
 | `report_expire_days` | `30` | Reports older than this no longer count towards the trust level. |
