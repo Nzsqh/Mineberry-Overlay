@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.4.4] - 2026-11-03
+
+### Added
+- The game log is found for every version (1.8 → latest) and many launchers: Minecraft / Forge / LabyMod, TLauncher, Lunar Client, Badlion, Feather, Prism, MultiMC, CurseForge, Modrinth, ATLauncher, GDLauncher.
+- Automatic mode follows the game you launch, even if you change launcher or version.
+- **⚙ → Game log** lists every log found, with its launcher and when it was last written.
+
+### Fixed
+- A launcher's own log (with no chat) could be picked instead of the game log.
+
 ## [0.4.3] - 2026-11-03
 
 ### Fixed

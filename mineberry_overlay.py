@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QSizeGrip, QSlider, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-__version__ = "0.4.3"
+__version__ = "0.4.4"
 GITHUB_REPO = "Nzsqh/Mineberry-Overlay"
 IS_WINDOWS = sys.platform.startswith("win")
 
@@ -188,28 +188,77 @@ def save_config(cfg):
 # --------------------------------------------------------------------------
 # Log reading
 # --------------------------------------------------------------------------
-def candidate_logs():
-    home = Path.home()
-    appdata = Path(os.environ.get("APPDATA", home))
-    paths = [
-        appdata / ".minecraft/logs/latest.log",
-        appdata / ".minecraft/logs/blclient/minecraft/latest.log",
-        appdata / ".tlauncher/legacy/Minecraft/game/logs/latest.log",
-        home / ".minecraft/logs/latest.log",
-        home / "Library/Application Support/minecraft/logs/latest.log",
-    ]
-    lunar = home / ".lunarclient"
-    if lunar.exists():
-        paths += list(lunar.glob("offline/*/logs/latest.log"))
-        paths += list(lunar.glob("profiles/*/logs/latest.log"))
-    return [p for p in paths if p.exists()]
+# Folders where launchers keep their Minecraft instances. Each is searched (a few levels deep)
+# for "logs/latest.log", so every version and most launchers are found automatically.
+LAUNCHERS = [
+    # (label, folder relative to APPDATA or HOME, base)
+    ("Minecraft / Forge / LabyMod / TLauncher", ".minecraft", "appdata"),
+    ("TLauncher", ".tlauncher", "appdata"),
+    ("Lunar Client", ".lunarclient", "home"),
+    ("Feather", ".feather", "appdata"),
+    ("Badlion", ".minecraft/logs/blclient", "appdata"),
+    ("Prism Launcher", "PrismLauncher/instances", "appdata"),
+    ("MultiMC", "MultiMC/instances", "appdata"),
+    ("CurseForge", "curseforge/minecraft/Instances", "home"),
+    ("Modrinth", "ModrinthApp/profiles", "appdata"),
+    ("Modrinth", "com.modrinth.theseus/profiles", "appdata"),
+    ("ATLauncher", "ATLauncher/instances", "appdata"),
+    ("GDLauncher", "gdlauncher_next/instances", "appdata"),
+    ("Minecraft (macOS)", "Library/Application Support/minecraft", "home"),
+    ("Minecraft (Linux)", ".minecraft", "home"),
+]
+# Big folders that never hold logs: skipped to keep the search fast
+SKIP_DIRS = {"assets", "libraries", "versions", "mods", "resourcepacks", "shaderpacks", "saves", "screenshots",
+             "jre", "runtime", "natives", "cache", "crash-reports", "config", "texturepacks", "jars", "licenses"}
 
 
-def find_log():
-    found = candidate_logs()
-    if not found:
-        return None
-    return max(found, key=lambda p: p.stat().st_mtime)  # most recently written
+def launcher_label(path):
+    low = str(path).replace("\\", "/").lower()
+    for key, label in (("lunarclient", "Lunar Client"), ("blclient", "Badlion"), (".feather", "Feather"),
+                       ("tlauncher", "TLauncher"), ("prismlauncher", "Prism Launcher"), ("multimc", "MultiMC"),
+                       ("curseforge", "CurseForge"), ("modrinth", "Modrinth"), ("atlauncher", "ATLauncher"),
+                       ("gdlauncher", "GDLauncher"), ("labymod", "LabyMod")):
+        if key in low:
+            return label
+    return "Minecraft"
+
+
+def candidate_logs(home=None, appdata=None, max_depth=6):
+    """Every `latest.log` inside a `logs` folder of a known launcher."""
+    home = Path(home or Path.home())
+    appdata = Path(appdata or os.environ.get("APPDATA", home))
+    found = set()
+    for _, rel, base in LAUNCHERS:
+        root = (appdata if base == "appdata" else home) / rel
+        if not root.is_dir():
+            continue
+        root_depth = len(root.parts)
+        for dirpath, dirnames, filenames in os.walk(root):
+            depth = len(Path(dirpath).parts) - root_depth
+            dirnames[:] = [] if depth >= max_depth else [d for d in dirnames if d.lower() not in SKIP_DIRS]
+            if "latest.log" in filenames and Path(dirpath).name.lower() in ("logs", "minecraft"):
+                path = Path(dirpath) / "latest.log"
+                if is_game_log(path):
+                    found.add(path)
+    return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+GAME_LOG_MARKERS = ("Setting user:", "[CHAT]", "LWJGL", "Minecraft")
+
+
+def is_game_log(path):
+    """Tells a game log from a launcher's own log (which has no chat)."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(300_000).decode("utf-8", "replace")
+    except OSError:
+        return False
+    return "Setting user:" in head or "[CHAT]" in head or ("LWJGL" in head and "Minecraft" in head)
+
+
+def find_log(**kw):
+    found = candidate_logs(**kw)
+    return found[0] if found else None   # most recently written
 
 
 class LogTailer:
@@ -832,6 +881,10 @@ TEXTS = {
         "c_you_on": "You → them: {k} kills, {f} finals", "c_them_on": "Them → you: {k} kills, {f} finals",
         "c_note": "Note", "c_note_ph": "e.g. rushes mid, great bridger, teams with…",
         "c_save": "Save", "c_close": "Close",
+        "m_log": "Game log", "m_log_auto": "Automatic (follows the game you launch)",
+        "m_log_now": "being written now", "m_log_age": "last written {age} ago",
+        "m_log_none": "No game log found", "m_log_browse": "Choose a file…",
+        "t_log_switched": "Now reading the {launcher} log",
         "t_stat_saved": "📊 Stats saved: {names}",
         "tip_log_state": "Reading: {path}\nSince launch: {lines} log lines, {chat} chat lines",
         "m_community": "Community database…", "d_community_title": "Community database",
@@ -900,6 +953,10 @@ TEXTS = {
         "c_you_on": "Toi → lui : {k} kills, {f} finals", "c_them_on": "Lui → toi : {k} kills, {f} finals",
         "c_note": "Note", "c_note_ph": "ex : rush mid, bon bridger, team avec…",
         "c_save": "Enregistrer", "c_close": "Fermer",
+        "m_log": "Log du jeu", "m_log_auto": "Automatique (suit le jeu que tu lances)",
+        "m_log_now": "en cours d'écriture", "m_log_age": "modifié il y a {age}",
+        "m_log_none": "Aucun log de jeu trouvé", "m_log_browse": "Choisir un fichier…",
+        "t_log_switched": "Lecture du log de {launcher}",
         "t_stat_saved": "📊 Stats enregistrées : {names}",
         "tip_log_state": "Fichier lu : {path}\nDepuis le lancement : {lines} lignes de log, {chat} lignes de chat",
         "m_community": "Base communautaire…", "d_community_title": "Base communautaire",
@@ -969,6 +1026,10 @@ TEXTS = {
         "c_you_on": "Ты → он: убийства {k}, финалы {f}", "c_them_on": "Он → ты: убийства {k}, финалы {f}",
         "c_note": "Заметка", "c_note_ph": "например: рашит мид, хорошо бриджит, тимится с…",
         "c_save": "Сохранить", "c_close": "Закрыть",
+        "m_log": "Лог игры", "m_log_auto": "Автоматически (следит за запущенной игрой)",
+        "m_log_now": "пишется сейчас", "m_log_age": "изменён {age} назад",
+        "m_log_none": "Логи игры не найдены", "m_log_browse": "Выбрать файл…",
+        "t_log_switched": "Читается лог {launcher}",
         "t_stat_saved": "📊 Статистика сохранена: {names}",
         "tip_log_state": "Читается: {path}\nС запуска: строк лога {lines}, строк чата {chat}",
         "m_community": "Общая база…", "d_community_title": "Общая база",
@@ -1109,6 +1170,14 @@ def fmt_duration(sec):
         return "?"
     d, rem = divmod(int(sec), 86400)
     return f"{d} d {rem // 3600} h" if d else f"{rem // 3600} h {rem % 3600 // 60} min"
+
+
+def fmt_age(minutes):
+    if minutes < 60:
+        return f"{minutes} min"
+    if minutes < 48 * 60:
+        return f"{minutes // 60} h"
+    return f"{minutes // 1440} d"
 
 
 def fmt_date(ts):
@@ -1838,6 +1907,7 @@ class Overlay(QWidget):
         m.addAction(self.t("m_progress")).triggered.connect(lambda: ProgressDialog(self).exec())
         m.addAction(self.t("m_import")).triggered.connect(self.import_db)
         m.addAction(self.t("m_screens")).triggered.connect(self.open_screenshots)
+        m.addMenu(self.log_menu(m))
         state = ("✓ " if self.community.url and not self.community.error else
                  "⚠ " if self.community.url else "")
         m.addAction(state + self.t("m_community")).triggered.connect(self.set_community)
@@ -1996,6 +2066,7 @@ class Overlay(QWidget):
             self.refresh()
         elif int(time.time() * 4) % 20 == 0:
             self.refresh_status()
+        self.follow_game_log()
         self.handle_community()
         self.handle_saved()
         self.handle_alerts()
@@ -2081,6 +2152,64 @@ class Overlay(QWidget):
             return ""
         return self.t("tip_community", level=self.t(f'trust_{com["level"]}'), n=com["reporters"],
                       details=self.reason_details(com.get("reasons") or {}))
+
+    def follow_game_log(self):
+        """Automatic mode: switch to whichever game log is being written right now
+        (you changed launcher or version)."""
+        if self.cfg.get("log_path"):
+            return
+        now = time.time()
+        if now - getattr(self, "_last_follow", 0) < 15:
+            return
+        self._last_follow = now
+        newest = find_log()
+        if not newest or newest == self.tailer.path:
+            return
+        try:
+            fresh = now - newest.stat().st_mtime < 120
+            current_age = now - self.tailer.path.stat().st_mtime if self.tailer.path else 1e9
+        except OSError:
+            return
+        if fresh and current_age > 120:
+            self.tailer.set_path(newest)
+            self.tracker.username = self.cfg.get("username") or ""
+            self.scan_username()
+            self.show_toast(self.t("t_log_switched", launcher=launcher_label(newest)))
+            self.refresh()
+
+    def set_log(self, path):
+        """None = automatic mode (follow the most recent game log)."""
+        self.cfg["log_path"] = str(path) if path else ""
+        save_config(self.cfg)
+        self.tailer.set_path(path or find_log())
+        self.tracker.username = self.cfg.get("username") or ""
+        self.scan_username()
+        self.refresh()
+
+    def log_menu(self, parent):
+        menu = QMenu(self.t("m_log"), parent)
+        auto = menu.addAction(self.t("m_log_auto"))
+        auto.setCheckable(True)
+        auto.setChecked(not self.cfg.get("log_path"))
+        auto.triggered.connect(lambda: self.set_log(None))
+        menu.addSeparator()
+        now = time.time()
+        for path in candidate_logs()[:10]:
+            try:
+                mins = int((now - path.stat().st_mtime) / 60)
+            except OSError:
+                continue
+            age = self.t("m_log_now") if mins < 2 else self.t("m_log_age", age=fmt_age(mins))
+            act = menu.addAction(f"{launcher_label(path)} — {age}")
+            act.setToolTip(str(path))
+            act.setCheckable(True)
+            act.setChecked(self.tailer.path == path and bool(self.cfg.get("log_path")))
+            act.triggered.connect(lambda _=False, p=path: self.set_log(p))
+        if menu.actions()[-1].isSeparator():
+            menu.addAction(self.t("m_log_none")).setEnabled(False)
+        menu.addSeparator()
+        menu.addAction(self.t("m_log_browse")).triggered.connect(self.choose_log)
+        return menu
 
     def handle_saved(self):
         if self.tracker.saved:
@@ -2297,11 +2426,7 @@ class Overlay(QWidget):
         path, _ = QFileDialog.getOpenFileName(self, self.t("choose_log"), start,
                                               f'Log (*.log);;{self.t("all_files")} (*)')
         if path:
-            self.tailer.set_path(path)
-            self.cfg["log_path"] = path
-            save_config(self.cfg)
-            self.scan_username()
-            self.refresh()
+            self.set_log(Path(path))
 
     def toggle_compact(self):
         self.compact = not self.compact

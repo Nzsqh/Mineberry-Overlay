@@ -36,7 +36,7 @@ This overlay works around that cleanly: it **only reads your log file**, remembe
 | 📋 **`/stat` queue** | One button copies the next command to type in the lobby |
 | 📈 **Session stats** | Your kills, finals, FKDR, beds and wins since launch |
 | 🪟 **Unobtrusive overlay** | Transparent, always on top, draggable, resizable, compact mode |
-| 🔍 **Log auto-detection** | Minecraft, TLauncher, Lunar Client, Badlion |
+| 🔍 **Log auto-detection** | Every version (1.8 → latest) and launcher: Minecraft, Forge, LabyMod, TLauncher, Lunar, Badlion, Feather, Prism, MultiMC, CurseForge, Modrinth… It follows the game you launch |
 | 🌍 **3 languages** | 🇬🇧 English, 🇫🇷 Français, 🇷🇺 Русский, switched with one click on the flag |
 | 🚨 **Cheat reports & trust** | Report a player for Movement, Combat or Other: 🟢 → 🟡 → 🟠 → 🔴 trust level, alert when a suspect joins |
 | 🌐 **Community database** | A Discord bot (`/report`) + server shared by everyone: the overlay shows the community trust level too |
@@ -250,9 +250,9 @@ Another app may already use `Insert` or `Home`. Change them in `config.json`, e.
 </details>
 
 <details>
-<summary><b>The dot is red / the log isn't found</b></summary>
+<summary><b>The dot is red / <code>/stat</code> does nothing</b></summary>
 
-Click 📂 and select your launcher's `latest.log`, in the `logs` folder of your Minecraft instance. The path is remembered.
+Hover the dot: it shows which log file is read and how many chat lines were seen. If it's not your game's log, open **⚙ → Game log** and pick the right one (each log shows its launcher and when it was last written), or **Choose a file…** to point to the `latest.log` in the `logs` folder of your Minecraft instance. **Automatic** follows whichever game is running.
 </details>
 
 <details>

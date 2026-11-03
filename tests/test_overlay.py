@@ -335,3 +335,45 @@ def test_header_variants(cfg, db):
     tr = mo.Tracker(cfg, db)
     for header in ("Statistics BedWars - Abc_1", "Statistics BedWars » Abc_1", "STATISTICS BEDWARS: Abc_1"):
         assert tr.match("stat_header", header).group("player") == "Abc_1"
+
+
+# -- finding the game log --------------------------------------------------------------
+def _log(path, text="[10:00:00] [Client thread/INFO]: Setting user: xNzsqh_\n", age=0):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    t = mo.time.time() - age
+    mo.os.utime(path, (t, t))
+    return path
+
+
+def test_finds_logs_of_many_launchers(tmp_path):
+    home, appdata = tmp_path / "home", tmp_path / "home/AppData/Roaming"
+    vanilla = _log(appdata / ".minecraft/logs/latest.log", age=300)
+    badlion = _log(appdata / ".minecraft/logs/blclient/minecraft/latest.log", age=200)
+    lunar = _log(home / ".lunarclient/offline/multiver/logs/latest.log", age=10)
+    prism = _log(appdata / "PrismLauncher/instances/1.8.9/.minecraft/logs/latest.log", age=400)
+    curse = _log(home / "curseforge/minecraft/Instances/BW/logs/latest.log", age=500)
+    _log(home / ".lunarclient/logs/latest.log", "launcher started\nupdating assets\n", age=1)   # launcher log
+    _log(appdata / ".minecraft/assets/logs/latest.log", age=0)                                 # skipped folder
+    found = mo.candidate_logs(home=home, appdata=appdata)
+    assert found == [lunar, badlion, vanilla, prism, curse]   # newest first, launcher log ignored
+    assert mo.find_log(home=home, appdata=appdata) == lunar
+    assert [mo.launcher_label(p) for p in found] == ["Lunar Client", "Badlion", "Minecraft", "Prism Launcher", "CurseForge"]
+
+
+def test_modern_log_format_is_read(cfg, db, tmp_path):
+    log = tmp_path / "latest.log"
+    log.write_text(
+        "[10:00:00] [Render thread/INFO]: Setting user: xNzsqh_\n"
+        "[10:00:05] [Render thread/INFO]: [System] [CHAT] Statistics BedWars - Modern_1\n"
+        "[10:00:05] [Render thread/INFO]: [System] [CHAT] ➥ Kills: 10 (#1)\n"
+        "[10:00:05] [Render thread/INFO]: [System] [CHAT] ➥ Deaths: 5 (#2)\n"
+        "[10:00:05] [Render thread/INFO]: [System] [CHAT] ➥ Final Kills: 4 (#3)\n"
+        "[10:00:05] [Render thread/INFO]: [System] [CHAT] ➥ Final Deaths: 2 (#4)\n"
+        "[10:00:05] [Render thread/INFO]: [System] [CHAT] ➥ Games: 9 (#5)\n"
+        "[10:00:05] [Render thread/INFO]: [System] [CHAT] ➥ Wins: 3 (#6)\n"
+        "[10:00:05] [Render thread/INFO]: [System] [CHAT] ➥ Broken Beds: 1 (#7)\n"
+        "[10:00:05] [Render thread/INFO]: [System] [CHAT] ➥ Time Played: 1 h 2 min 3 sec (#8)\n",
+        encoding="utf-8")
+    tr = replay(cfg, db, log)
+    assert tr.username == "xNzsqh_" and db.get("Modern_1")["finals"] == 4
