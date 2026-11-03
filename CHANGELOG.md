@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.2] - 2026-11-03
+
+### Fixed
+- Kill messages are recognised whatever their wording ("<victim> was … by <killer>": killed, shot, knocked into the void, thrown off a cliff…) and with symbols or team tags in front.
+- Bed messages are checked before kills, so "Bed was destroyed by X" is never counted as a kill.
+
+### Added
+- **⚙ → Open the folder with chat_capture.txt**, to share chat lines for calibration.
+
 ## [0.5.1] - 2026-11-03
 
 ### Fixed

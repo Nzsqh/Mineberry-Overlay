@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QSizeGrip, QSlider, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-__version__ = "0.5.1"
+__version__ = "0.5.2"
 GITHUB_REPO = "Nzsqh/Mineberry-Overlay"
 IS_WINDOWS = sys.platform.startswith("win")
 
@@ -53,6 +53,8 @@ SCREENSHOT_DIR = APP_DIR / "screenshots"
 
 NAME = r"[A-Za-z0-9_]{2,16}"
 RANK_PREFIX = r"(?:\[[^\]]{1,20}\]\s*)?"   # e.g. "[VIP] Name"
+# Start of a kill line: optional symbols / team tag, then the victim (never the word "Bed")
+KILL_START = r"^[^A-Za-z0-9_\[]*" + RANK_PREFIX + r"(?!(?i:bed)\b)(?P<victim>" + NAME + r")\s+"
 
 DEFAULT_CONFIG = {
     "log_path": "",            # empty = auto-detect
@@ -96,8 +98,12 @@ DEFAULT_CONFIG = {
         ],
         "game_start": [r"(?i)^the game has started", r"(?i)la partie a commencé", r"(?i)игра началась"],
         "kill": [
-            r"^(?P<victim>" + NAME + r")\s+(?:was killed by|was slain by|was shot by|was knocked into the void by|was thrown into the void by|a été tué par|был убит|была убита)\s+(?P<killer>" + NAME + r")",
-            r"^(?P<victim>" + NAME + r")\s+(?:died|fell into the void|est mort|умер|умерла|упал в бездну)",
+            # "<victim> was <anything> by <killer>": killed, shot, knocked into the void, thrown off…
+            KILL_START + r"(?:was|got|has been)\s+[^:]{0,60}?\bby\s+\W*" + RANK_PREFIX + r"(?P<killer>" + NAME + r")\b",
+            KILL_START + r"a été\s+[^:]{0,60}?\bpar\s+\W*" + RANK_PREFIX + r"(?P<killer>" + NAME + r")\b",
+            KILL_START + r"(?:был|была)\s+[^:]{0,60}?\s(?P<killer>" + NAME + r")\W*$",
+            # deaths without a killer
+            KILL_START + r"(?:died|fell|est mort|est tombée?|умер|умерла|упал|упала)\b",
         ],
         "final_marker": [r"(?i)FINAL KILL", r"(?i)ФИНАЛЬНОЕ УБИЙСТВО"],
         "bed": [r"(?i)BED DESTRUCTION.*?\bby\s+(?P<player>" + NAME + r")", r"(?i)bed .*?(?:destroyed|broken) by\s+(?P<player>" + NAME + r")"],
@@ -751,6 +757,15 @@ class Tracker:
             self.last_event = now
             return True
 
+        m = self.match("bed", text)
+        if m:
+            p = self.add_player(m.group("player"), raw)
+            p["beds"] += 1
+            if self.is_me(p["name"]):
+                self.session["beds"] += 1
+            self.last_event = now
+            return True
+
         m = self.match("kill", text)
         if m:
             final = self.match("final_marker", text) is not None
@@ -777,15 +792,6 @@ class Tracker:
             if self.is_me(victim["name"]):
                 self.session["deaths"] += 1
                 self.session["final_deaths"] += int(final)
-            self.last_event = now
-            return True
-
-        m = self.match("bed", text)
-        if m:
-            p = self.add_player(m.group("player"), raw)
-            p["beds"] += 1
-            if self.is_me(p["name"]):
-                self.session["beds"] += 1
             self.last_event = now
             return True
 
@@ -900,6 +906,7 @@ TEXTS = {
         "c_you_on": "You → them: {k} kills, {f} finals", "c_them_on": "Them → you: {k} kills, {f} finals",
         "c_note": "Note", "c_note_ph": "e.g. rushes mid, great bridger, teams with…",
         "c_save": "Save", "c_close": "Close",
+        "m_chatlog": "Open the folder with chat_capture.txt",
         "m_game_click": "Let clicks through while I play (hold Ctrl to use the overlay)",
         "t_in_game": "🎮 In game, your clicks go through the overlay. Hold Ctrl over it to use it.",
         "m_share": "Share my /stat results and the players I meet",
@@ -976,6 +983,7 @@ TEXTS = {
         "c_you_on": "Toi → lui : {k} kills, {f} finals", "c_them_on": "Lui → toi : {k} kills, {f} finals",
         "c_note": "Note", "c_note_ph": "ex : rush mid, bon bridger, team avec…",
         "c_save": "Enregistrer", "c_close": "Fermer",
+        "m_chatlog": "Ouvrir le dossier de chat_capture.txt",
         "m_game_click": "Laisser passer les clics pendant que je joue (Ctrl pour utiliser l'overlay)",
         "t_in_game": "🎮 En jeu, tes clics passent à travers l'overlay. Maintiens Ctrl dessus pour l'utiliser.",
         "m_share": "Partager mes /stat et les joueurs que je croise",
@@ -1053,6 +1061,7 @@ TEXTS = {
         "c_you_on": "Ты → он: убийства {k}, финалы {f}", "c_them_on": "Он → ты: убийства {k}, финалы {f}",
         "c_note": "Заметка", "c_note_ph": "например: рашит мид, хорошо бриджит, тимится с…",
         "c_save": "Сохранить", "c_close": "Закрыть",
+        "m_chatlog": "Открыть папку с chat_capture.txt",
         "m_game_click": "Пропускать клики во время игры (Ctrl — чтобы пользоваться оверлеем)",
         "t_in_game": "🎮 В игре клики проходят сквозь оверлей. Держи Ctrl над ним, чтобы им пользоваться.",
         "m_share": "Делиться моими /stat и встреченными игроками",
@@ -2010,6 +2019,8 @@ class Overlay(QWidget):
         m.addAction(self.t("m_progress")).triggered.connect(lambda: ProgressDialog(self).exec())
         m.addAction(self.t("m_import")).triggered.connect(self.import_db)
         m.addAction(self.t("m_screens")).triggered.connect(self.open_screenshots)
+        m.addAction(self.t("m_chatlog")).triggered.connect(
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(CAPTURE_PATH.parent))))
         m.addMenu(self.log_menu(m))
         state = ("✓ " if self.community.url and not self.community.error else
                  "⚠ " if self.community.url else "")

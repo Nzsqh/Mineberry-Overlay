@@ -404,3 +404,37 @@ def test_merge_shared_stats(db):
     shared["shared"]["stats"]["wins"] = 99
     assert mo.merge_shared_stats(db, shared) is False and db.get("Friendly")["wins"] == 7
     assert mo.merge_shared_stats(db, {"name": "X1", "shared": None}) is False
+
+
+# -- kill messages ----------------------------------------------------------------------
+@pytest.mark.parametrize("line, victim, killer", [
+    ("OG_BISHNOI was knocked into the void by eskii111.", "OG_BISHNOI", "eskii111"),
+    ("eskii111 was knocked into the void by OG_BISHNOI.", "eskii111", "OG_BISHNOI"),
+    ("✦ Steve was killed by Alex. FINAL KILL!", "Steve", "Alex"),
+    ("[R] Steve was shot by [B] Alex!", "Steve", "Alex"),
+    ("Steve was thrown off a cliff by Alex_99", "Steve", "Alex_99"),
+    ("Steve was struck down by Alex", "Steve", "Alex"),
+    ("Steve got rekt by Alex", "Steve", "Alex"),
+    ("Steve a été tué par Alex.", "Steve", "Alex"),
+    ("Steve fell into the void.", "Steve", None),
+    ("Steve died.", "Steve", None),
+])
+def test_kill_messages(cfg, db, line, victim, killer):
+    m = mo.Tracker(cfg, db).match("kill", line)
+    assert m and m.group("victim") == victim and m.groupdict().get("killer") == killer
+
+
+@pytest.mark.parametrize("line", [
+    "Bed was destroyed by Sweaty_God",          # a bed, not a player
+    "Steve: Alex was killed by me lol",         # player chat
+    "Statistics BedWars - Steve",
+])
+def test_not_kill_messages(cfg, db, line):
+    assert mo.Tracker(cfg, db).match("kill", line) is None
+
+
+def test_bed_line_is_not_a_kill(cfg, db):
+    tr = mo.Tracker(cfg, db)
+    tr.handle_chat("BED DESTRUCTION > Green Bed was destroyed by Sweaty_God!")
+    assert tr.game["sweaty_god"]["beds"] == 1 and tr.game["sweaty_god"]["kills"] == 0
+    assert "bed" not in tr.game and "green" not in tr.game
