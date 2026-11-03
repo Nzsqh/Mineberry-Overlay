@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.4.3] - 2026-11-03
+
+### Fixed
+- `/stat` results were ignored on recent game versions, which log a multi-line chat message as one entry (only its first line carries `[CHAT]`).
+- Your username stayed unknown when the overlay was started after the game.
+
+### Added
+- Notification when a `/stat` result is saved.
+- Hover the green / red dot to see which log file is read and how many chat lines were seen.
+
 ## [0.4.2] - 2026-11-03
 
 ### Added

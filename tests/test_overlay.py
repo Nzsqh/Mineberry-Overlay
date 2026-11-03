@@ -294,3 +294,44 @@ def test_community_client_cache():
     assert c.url == "http://example.invalid"
     c.cache["a"] = (mo.time.time(), {})
     assert c.wanted(["A", "B"], refresh=120) == ["B"]
+
+
+# -- log formats ------------------------------------------------------------------------
+def test_multiline_stat_message(cfg, db, tmp_path):
+    """Recent versions log a multi-line chat message as one entry: only the first line has [CHAT]."""
+    log = tmp_path / "latest.log"
+    log.write_text(
+        "[02:50:00] [Render thread/INFO]: [System] [CHAT] §aYou can see any player's §estatistics\n"
+        "§aby typing §e/stat [username] §ain game lobby.\n"
+        "§eStatistics §cBedWars §7- yoelMC\n"
+        "§6➥ Kills: §e3,983 §7(#30,905)\n"
+        "§6➥ Deaths: §e19,740 §7(#353)\n"
+        "§6➥ Final Kills: §e1,247 §7(#15,943)\n"
+        "§6➥ Final Deaths: §e2,594 §7(#157)\n"
+        "§6➥ Games: §e5,280 §7(#731)\n"
+        "§6➥ Wins: §e388 §7(#14,542)\n"
+        "§6➥ Broken Beds: §e1,261 §7(#17,469)\n"
+        "§6➥ Time Played: §e28 d 17 h 0 min 11 sec §7(#259)\n"
+        "[02:50:01] [Render thread/INFO]: Some other log line\n",
+        encoding="utf-8")
+    tr = replay(cfg, db, log)
+    st = db.get("yoelMC")
+    assert st and st["finals"] == 1247 and st["time_sec"] == 28 * 86400 + 17 * 3600 + 11
+    assert tr.saved == ["yoelMC"]
+
+
+def test_non_chat_lines_are_not_treated_as_chat(cfg, db, tmp_path):
+    log = tmp_path / "latest.log"
+    log.write_text(
+        "[02:50:00] [Render thread/INFO]: [CHAT] hello\n"
+        "[02:50:01] [Render thread/INFO]: Statistics BedWars - Faker\n"
+        "Kills: 5\nDeaths: 5\nFinal Kills: 5\nFinal Deaths: 5\n",
+        encoding="utf-8")
+    replay(cfg, db, log)
+    assert db.get("Faker") is None
+
+
+def test_header_variants(cfg, db):
+    tr = mo.Tracker(cfg, db)
+    for header in ("Statistics BedWars - Abc_1", "Statistics BedWars » Abc_1", "STATISTICS BEDWARS: Abc_1"):
+        assert tr.match("stat_header", header).group("player") == "Abc_1"

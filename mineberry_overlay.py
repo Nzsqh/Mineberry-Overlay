@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QSizeGrip, QSlider, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-__version__ = "0.4.2"
+__version__ = "0.4.3"
 GITHUB_REPO = "Nzsqh/Mineberry-Overlay"
 IS_WINDOWS = sys.platform.startswith("win")
 
@@ -82,7 +82,7 @@ DEFAULT_CONFIG = {
     # ---- Server messages (TO CALIBRATE against a real latest.log) ----
     # Each entry is a list of regexes tried in order (EN / FR / RU variants).
     "patterns": {
-        "stat_header": [r"Statistics\s+BedWars\s*[-–—:»>]*\s*(?P<player>" + NAME + r")"],
+        "stat_header": [r"(?i)Statisti(?:cs|ques|ка)\s+BedWars\W*(?P<player>" + NAME + r")\b"],
         "join": [
             r"^" + RANK_PREFIX + r"(?P<player>" + NAME + r")\s+(?:has joined|joined|a rejoint|присоединил(?:ся|ась)).*?\((?P<count>\d+)\s*/\s*(?P<max>\d+)\)",
         ],
@@ -102,6 +102,7 @@ DEFAULT_CONFIG = {
 }
 
 CHAT_RE = re.compile(r"\[CHAT\]\s?(.*)$")
+LOG_PREFIX_RE = re.compile(r"^\s*\[\d{1,2}:\d{2}:\d{2}")   # "[21:00:01] [Client thread/INFO]: ..."
 COLOR_RE = re.compile(r"§.")
 SETUSER_RE = re.compile(r"Setting user:\s*(" + NAME + r")")
 
@@ -480,6 +481,10 @@ class Tracker:
         self.alerts = []                # (name, reason) waiting to be shown
         self.captures = []              # (killer, reason) -> automatic screenshots
         self.community = {}             # name (lower) -> data from the community trust server
+        self.saved = []                 # names whose /stat was just saved (for a notification)
+        self.in_chat = False            # the previous log line was a chat message
+        self.lines_read = 0
+        self.chat_read = 0
         self.game_id = f"g{time.time():.0f}"
         self.session = {"kills": 0, "finals": 0, "deaths": 0, "final_deaths": 0,
                         "beds": 0, "games": 0, "wins": 0, "start": time.time()}
@@ -591,14 +596,24 @@ class Tracker:
     # -- log line --------------------------------------------------------
     def feed(self, line):
         """Returns True if something changed."""
+        self.lines_read += 1
         m = SETUSER_RE.search(line)
         if m and not self.cfg.get("username"):
             self.username = m.group(1)
+            self.in_chat = False
             return True
         m = CHAT_RE.search(line)
-        if not m:
+        if m:
+            raw = m.group(1)
+            self.in_chat = True
+        elif self.in_chat and line.strip() and not LOG_PREFIX_RE.match(line):
+            # A multi-line chat message (like the /stat result on recent versions)
+            # is logged as ONE entry: only its first line carries "[CHAT]".
+            raw = line
+        else:
+            self.in_chat = False
             return False
-        raw = m.group(1)
+        self.chat_read += 1
         text = COLOR_RE.sub("", raw).strip()
         if not text:
             return False
@@ -643,6 +658,7 @@ class Tracker:
         if len(stats) < 3:      # block too incomplete, ignore it
             return False
         self.db.save_stats(name, stats, ranks)
+        self.saved.append(name)
         return True
 
     def handle_game(self, text, raw, now):
@@ -816,6 +832,8 @@ TEXTS = {
         "c_you_on": "You → them: {k} kills, {f} finals", "c_them_on": "Them → you: {k} kills, {f} finals",
         "c_note": "Note", "c_note_ph": "e.g. rushes mid, great bridger, teams with…",
         "c_save": "Save", "c_close": "Close",
+        "t_stat_saved": "📊 Stats saved: {names}",
+        "tip_log_state": "Reading: {path}\nSince launch: {lines} log lines, {chat} chat lines",
         "m_community": "Community database…", "d_community_title": "Community database",
         "d_community_text": "Address of the community trust server (e.g. http://123.45.67.89:25571).\nLeave empty to turn it off.",
         "t_community_ok": "Connected to the community database ({players} players reported)",
@@ -882,6 +900,8 @@ TEXTS = {
         "c_you_on": "Toi → lui : {k} kills, {f} finals", "c_them_on": "Lui → toi : {k} kills, {f} finals",
         "c_note": "Note", "c_note_ph": "ex : rush mid, bon bridger, team avec…",
         "c_save": "Enregistrer", "c_close": "Fermer",
+        "t_stat_saved": "📊 Stats enregistrées : {names}",
+        "tip_log_state": "Fichier lu : {path}\nDepuis le lancement : {lines} lignes de log, {chat} lignes de chat",
         "m_community": "Base communautaire…", "d_community_title": "Base communautaire",
         "d_community_text": "Adresse du serveur communautaire (ex : http://123.45.67.89:25571).\nLaisse vide pour le désactiver.",
         "t_community_ok": "Connecté à la base communautaire ({players} joueurs signalés)",
@@ -949,6 +969,8 @@ TEXTS = {
         "c_you_on": "Ты → он: убийства {k}, финалы {f}", "c_them_on": "Он → ты: убийства {k}, финалы {f}",
         "c_note": "Заметка", "c_note_ph": "например: рашит мид, хорошо бриджит, тимится с…",
         "c_save": "Сохранить", "c_close": "Закрыть",
+        "t_stat_saved": "📊 Статистика сохранена: {names}",
+        "tip_log_state": "Читается: {path}\nС запуска: строк лога {lines}, строк чата {chat}",
         "m_community": "Общая база…", "d_community_title": "Общая база",
         "d_community_text": "Адрес сервера общей базы (например, http://123.45.67.89:25571).\nОставь пустым, чтобы выключить.",
         "t_community_ok": "Подключено к общей базе (игроков с жалобами: {players})",
@@ -1706,6 +1728,7 @@ class Overlay(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(250)
+        self.scan_username()
         self.apply_language()
 
     # -- language / theme / columns ---------------------------------------------
@@ -1974,6 +1997,7 @@ class Overlay(QWidget):
         elif int(time.time() * 4) % 20 == 0:
             self.refresh_status()
         self.handle_community()
+        self.handle_saved()
         self.handle_alerts()
         self.handle_captures()
         self.handle_updates()
@@ -2058,6 +2082,26 @@ class Overlay(QWidget):
         return self.t("tip_community", level=self.t(f'trust_{com["level"]}'), n=com["reporters"],
                       details=self.reason_details(com.get("reasons") or {}))
 
+    def handle_saved(self):
+        if self.tracker.saved:
+            names = ", ".join(self.tracker.saved[-3:])
+            self.tracker.saved.clear()
+            self.show_toast(self.t("t_stat_saved", names=names), color="#81c995", ms=4000)
+
+    def scan_username(self):
+        """The game writes "Setting user: <name>" once, at launch: if the overlay starts
+        later, read it from the beginning of the log."""
+        if self.tracker.username or not self.tailer.path:
+            return
+        try:
+            with open(self.tailer.path, "rb") as f:
+                head = f.read(2_000_000).decode("utf-8", "replace")
+            m = SETUSER_RE.search(head)
+            if m:
+                self.tracker.username = m.group(1)
+        except OSError:
+            pass
+
     def handle_captures(self):
         if self.tracker.captures:
             who, reason = self.tracker.captures[-1]
@@ -2108,6 +2152,8 @@ class Overlay(QWidget):
         ok = self.tailer.path is not None and self.tailer.path.exists()
         self.dot.setStyleSheet(f"color: {'#81c995' if ok else '#f28b82'}; font-size: 10px;")
         user = self.tracker.username or self.t("unknown_user")
+        self.dot.setToolTip(self.t("tip_log_state", path=str(self.tailer.path or "?"),
+                                   lines=self.tracker.lines_read, chat=self.tracker.chat_read))
         self.status.setText(self.t("s_click") if self.click_through and not self.peeking else
                             self.t("status", user=user, n=self.tracker.db.count()) if ok else self.t("no_log"))
 
@@ -2254,6 +2300,7 @@ class Overlay(QWidget):
             self.tailer.set_path(path)
             self.cfg["log_path"] = path
             save_config(self.cfg)
+            self.scan_username()
             self.refresh()
 
     def toggle_compact(self):
