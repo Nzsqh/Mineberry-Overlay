@@ -252,3 +252,45 @@ def test_report_uses_current_game(cfg, db):
     tr.game_id = "another-game"
     tr.report("PvPmaster", "movement")
     assert db.trust("PvPmaster")[0] == 2
+
+
+# -- community trust ------------------------------------------------------------------
+def test_community_level_wins_when_higher(cfg, db):
+    tr = replay(cfg, db)
+    db.add_report("PvPmaster", "movement", "g1")                       # local: yellow
+    tr.community["pvpmaster"] = {"name": "PvPmaster", "level": 3, "reporters": 6,
+                                 "reasons": {"combat": 5, "movement": 1}, "main": "combat"}
+    level, reason, local, com = tr.combined_trust("PvPmaster")
+    assert (level, reason, local) == (3, "combat", 1) and com["reporters"] == 6
+    row = next(r for r in tr.rows() if r["name"] == "PvPmaster")
+    assert row["trust"] == 3 and row["trust_reason"] == "combat"
+
+
+def test_local_level_wins_when_higher(cfg, db):
+    tr = replay(cfg, db)
+    for g in ("g1", "g2", "g3"):
+        db.add_report("PvPmaster", "movement", g)                      # local: red
+    tr.community["pvpmaster"] = {"name": "PvPmaster", "level": 1, "reporters": 1,
+                                 "reasons": {"combat": 1}, "main": "combat"}
+    assert tr.combined_trust("PvPmaster")[:2] == (3, "movement")
+
+
+def test_community_data_triggers_late_alert(cfg, db):
+    all_lines = SAMPLE.read_text(encoding="utf-8").splitlines()
+    lines = all_lines[:next(i for i, l in enumerate(all_lines) if "game has started" in l)]
+    tr = mo.Tracker(cfg, db)
+    for line in lines:                                                 # waiting room only
+        tr.feed(line)
+    tr.alerts.clear()
+    tr.community["inconnu_42"] = {"name": "Inconnu_42", "level": 2, "reporters": 3,
+                                  "reasons": {"movement": 3}, "main": "movement"}
+    tr.recheck_alerts()
+    assert ("Inconnu_42", ("trust", (2, "movement"))) in tr.alerts
+
+
+def test_community_client_cache():
+    c = mo.CommunityClient()
+    c.set_url("http://example.invalid/")
+    assert c.url == "http://example.invalid"
+    c.cache["a"] = (mo.time.time(), {})
+    assert c.wanted(["A", "B"], refresh=120) == ["B"]

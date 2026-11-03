@@ -28,11 +28,11 @@ from PySide6.QtGui import (
     QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QPainter, QPainterPath, QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QMenu,
+    QApplication, QDialog, QFileDialog, QInputDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QMenu,
     QPlainTextEdit, QPushButton, QSizeGrip, QSlider, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 GITHUB_REPO = "Nzsqh/Mineberry-Overlay"
 IS_WINDOWS = sys.platform.startswith("win")
 
@@ -70,6 +70,8 @@ DEFAULT_CONFIG = {
     "hotkeys": {"toggle": "Insert", "click_through": "Home", "screenshot": "End"},  # Windows only
     "auto_screenshot": True,   # capture your screen when an orange/red suspect kills you
     "report_expire_days": 30,  # reports older than this no longer count
+    "community_api": "",       # community trust server, e.g. "http://1.2.3.4:25571" (empty = off)
+    "community_refresh": 120,  # seconds before a player's community level is fetched again
     "check_updates": True,
     "team_color_ignore": ["7", "f", "r"],  # colour codes that are not team colours
     # FKDR colour thresholds: [threshold, colour]
@@ -170,7 +172,7 @@ def load_config():
 # config.json if you add them yourself (to override the defaults).
 SAVED_KEYS = ("log_path", "username", "language", "theme", "opacity", "window", "hidden_columns",
               "stale_days", "capture_chat", "alert_fkdr", "alert_sound", "auto_hide", "hotkeys",
-              "check_updates", "auto_screenshot", "report_expire_days")
+              "check_updates", "auto_screenshot", "report_expire_days", "community_api")
 
 
 def save_config(cfg):
@@ -477,6 +479,7 @@ class Tracker:
         self.last_event = 0.0
         self.alerts = []                # (name, reason) waiting to be shown
         self.captures = []              # (killer, reason) -> automatic screenshots
+        self.community = {}             # name (lower) -> data from the community trust server
         self.game_id = f"g{time.time():.0f}"
         self.session = {"kills": 0, "finals": 0, "deaths": 0, "final_deaths": 0,
                         "beds": 0, "games": 0, "wins": 0, "start": time.time()}
@@ -533,7 +536,7 @@ class Tracker:
         st = self.db.get(p["name"]) or {}
         fkdr = player_ratios(st)[0]
         threshold = float(self.cfg.get("alert_fkdr") or 0)
-        level, reason, _, _ = self.db.trust(p["name"], self.expire_days())
+        level, reason, _, _ = self.combined_trust(p["name"])
         if level >= SUSPECT_LEVEL:
             p["alert"] = ("trust", (level, reason))
         elif st.get("tag") in ALERT_TAGS:
@@ -546,8 +549,23 @@ class Tracker:
     def expire_days(self):
         return float(self.cfg.get("report_expire_days") or 30)
 
+    def combined_trust(self, name):
+        """-> (level, reason, local level, community data or None): the worst of your reports and the community's."""
+        local, reason, _, _ = self.db.trust(name, self.expire_days())
+        com = self.community.get(name.lower())
+        c_level = (com or {}).get("level") or 0
+        if c_level > local:
+            return c_level, com.get("main"), local, com
+        return local, reason, local, com
+
+    def recheck_alerts(self):
+        """Community data arrives a bit after players join: check the alerts again."""
+        for p in self.game.values():
+            if not p["alert"]:
+                self.check_alert(p)
+
     def is_suspect(self, name):
-        level, reason, _, _ = self.db.trust(name, self.expire_days())
+        level, reason, _, _ = self.combined_trust(name)
         tag = (self.db.get(name) or {}).get("tag")
         if level >= SUSPECT_LEVEL:
             return reason or "other"
@@ -710,9 +728,10 @@ class Tracker:
         for p in self.game.values():
             st = self.db.get(p["name"]) or {}
             fkdr, wlr, kdr = player_ratios(st)
-            level, reason, _, n_reports = self.db.trust(p["name"], self.expire_days())
+            level, reason, local_level, com = self.combined_trust(p["name"])
+            n_reports = self.db.trust(p["name"], self.expire_days())[3]
             out.append({
-                "trust": level, "trust_reason": reason, "reports": n_reports,
+                "trust": level, "trust_reason": reason, "reports": n_reports, "community": com,
                 **p,
                 "known": st.get("updated") is not None,
                 "fkdr": fkdr, "wlr": wlr, "kdr": kdr,
@@ -794,6 +813,12 @@ TEXTS = {
         "c_you_on": "You → them: {k} kills, {f} finals", "c_them_on": "Them → you: {k} kills, {f} finals",
         "c_note": "Note", "c_note_ph": "e.g. rushes mid, great bridger, teams with…",
         "c_save": "Save", "c_close": "Close",
+        "m_community": "Community database…", "d_community_title": "Community database",
+        "d_community_text": "Address of the community trust server (e.g. http://123.45.67.89:25571).\nLeave empty to turn it off.",
+        "t_community_ok": "Connected to the community database ({players} players reported)",
+        "t_community_fail": "Can't reach the community database: check the address",
+        "t_community_off": "Community database turned off",
+        "tip_community": "Community: {level} · {n} player(s) reported · {details}",
         "reason_movement": "Movement (scaffold, fly, speed…)", "reason_combat": "Combat (reach, autoclick, killaura…)",
         "reason_other": "Other", "rs_movement": "Movement", "rs_combat": "Combat", "rs_other": "Other",
         "trust_0": "Green", "trust_1": "Yellow", "trust_2": "Orange", "trust_3": "Red",
@@ -801,8 +826,8 @@ TEXTS = {
         "t_reported": "{name} reported for {reason}", "t_unreported": "Reports on {name} removed",
         "t_screenshot": "📸 Screenshot saved: {file}", "t_screenshot_fail": "Couldn't take a screenshot",
         "alert_trust": "🚨 {name} joined — {level} ({reason})",
-        "tip_trust": "{level} · reported in {n} game(s): {details}", "tip_trust_none": "Never reported",
-        "c_trust": "Trust: {level} · reported in {n} game(s) · {details}", "c_trust_none": "Trust: Green · never reported",
+        "tip_trust": "You: {level} · reported in {n} game(s): {details}", "tip_trust_none": "Never reported",
+        "c_trust": "Your reports: {level} · {n} game(s) · {details}", "c_trust_none": "Your reports: none",
         "c_report": "Report:", "c_clear": "Remove my reports",
         "m_auto_screenshot": "Screenshot when a suspect kills me", "m_screens": "Open screenshots folder",
         "m_hotkeys2": "Shortcuts: {toggle} show / hide · {click} click-through · {shot} screenshot",
@@ -851,6 +876,12 @@ TEXTS = {
         "c_you_on": "Toi → lui : {k} kills, {f} finals", "c_them_on": "Lui → toi : {k} kills, {f} finals",
         "c_note": "Note", "c_note_ph": "ex : rush mid, bon bridger, team avec…",
         "c_save": "Enregistrer", "c_close": "Fermer",
+        "m_community": "Base communautaire…", "d_community_title": "Base communautaire",
+        "d_community_text": "Adresse du serveur communautaire (ex : http://123.45.67.89:25571).\nLaisse vide pour le désactiver.",
+        "t_community_ok": "Connecté à la base communautaire ({players} joueurs signalés)",
+        "t_community_fail": "Base communautaire injoignable : vérifie l'adresse",
+        "t_community_off": "Base communautaire désactivée",
+        "tip_community": "Communauté : {level} · signalé par {n} joueur(s) · {details}",
         "reason_movement": "Mouvement (scaffold, fly, speed…)", "reason_combat": "Combat (reach, autoclick, killaura…)",
         "reason_other": "Autre", "rs_movement": "Mouvement", "rs_combat": "Combat", "rs_other": "Autre",
         "trust_0": "Vert", "trust_1": "Jaune", "trust_2": "Orange", "trust_3": "Rouge",
@@ -858,8 +889,8 @@ TEXTS = {
         "t_reported": "{name} signalé pour {reason}", "t_unreported": "Signalements sur {name} retirés",
         "t_screenshot": "📸 Capture enregistrée : {file}", "t_screenshot_fail": "Impossible de prendre la capture",
         "alert_trust": "🚨 {name} a rejoint — {level} ({reason})",
-        "tip_trust": "{level} · signalé dans {n} partie(s) : {details}", "tip_trust_none": "Jamais signalé",
-        "c_trust": "Confiance : {level} · signalé dans {n} partie(s) · {details}", "c_trust_none": "Confiance : Vert · jamais signalé",
+        "tip_trust": "Toi : {level} · signalé dans {n} partie(s) : {details}", "tip_trust_none": "Jamais signalé",
+        "c_trust": "Tes signalements : {level} · {n} partie(s) · {details}", "c_trust_none": "Tes signalements : aucun",
         "c_report": "Signaler :", "c_clear": "Retirer mes signalements",
         "m_auto_screenshot": "Capture quand un suspect me tue", "m_screens": "Ouvrir le dossier des captures",
         "m_hotkeys2": "Raccourcis : {toggle} afficher / masquer · {click} clic à travers · {shot} capture",
@@ -909,6 +940,12 @@ TEXTS = {
         "c_you_on": "Ты → он: убийства {k}, финалы {f}", "c_them_on": "Он → ты: убийства {k}, финалы {f}",
         "c_note": "Заметка", "c_note_ph": "например: рашит мид, хорошо бриджит, тимится с…",
         "c_save": "Сохранить", "c_close": "Закрыть",
+        "m_community": "Общая база…", "d_community_title": "Общая база",
+        "d_community_text": "Адрес сервера общей базы (например, http://123.45.67.89:25571).\nОставь пустым, чтобы выключить.",
+        "t_community_ok": "Подключено к общей базе (игроков с жалобами: {players})",
+        "t_community_fail": "Общая база недоступна: проверь адрес",
+        "t_community_off": "Общая база выключена",
+        "tip_community": "Сообщество: {level} · жалоб от игроков: {n} · {details}",
         "reason_movement": "Движение (scaffold, fly, speed…)", "reason_combat": "Бой (reach, автокликер, killaura…)",
         "reason_other": "Другое", "rs_movement": "Движение", "rs_combat": "Бой", "rs_other": "Другое",
         "trust_0": "Зелёный", "trust_1": "Жёлтый", "trust_2": "Оранжевый", "trust_3": "Красный",
@@ -916,8 +953,8 @@ TEXTS = {
         "t_reported": "Жалоба на {name}: {reason}", "t_unreported": "Жалобы на {name} убраны",
         "t_screenshot": "📸 Скриншот сохранён: {file}", "t_screenshot_fail": "Не удалось сделать скриншот",
         "alert_trust": "🚨 {name} зашёл — {level} ({reason})",
-        "tip_trust": "{level} · жалобы в играх: {n} · {details}", "tip_trust_none": "Жалоб не было",
-        "c_trust": "Доверие: {level} · жалобы в играх: {n} · {details}", "c_trust_none": "Доверие: Зелёный · жалоб не было",
+        "tip_trust": "Ты: {level} · жалобы в играх: {n} · {details}", "tip_trust_none": "Жалоб не было",
+        "c_trust": "Твои жалобы: {level} · игр: {n} · {details}", "c_trust_none": "Твои жалобы: нет",
         "c_report": "Жалоба:", "c_clear": "Убрать мои жалобы",
         "m_auto_screenshot": "Скриншот, когда меня убивает подозреваемый", "m_screens": "Открыть папку скриншотов",
         "m_hotkeys2": "Клавиши: {toggle} показать / скрыть · {click} клики сквозь окно · {shot} скриншот",
@@ -1200,6 +1237,60 @@ class UpdateChecker:
         return self.state == "done" and self.latest and version_tuple(self.latest) > version_tuple(__version__)
 
 
+class CommunityClient:
+    """Fetches trust levels from the community server in a background thread."""
+
+    def __init__(self):
+        self.url = ""
+        self.cache = {}          # name (lower) -> (fetched at, data)
+        self.busy = False
+        self.results = None      # list of player dicts, picked up by the UI thread
+        self.error = False
+        self.last_try = 0.0
+
+    def set_url(self, url):
+        self.url = (url or "").strip().rstrip("/")
+        self.cache.clear()
+        self.error = False
+
+    def wanted(self, names, refresh):
+        now = time.time()
+        return [n for n in names if now - self.cache.get(n.lower(), (0, None))[0] > refresh][:32]
+
+    def fetch(self, names):
+        if not self.url or self.busy or not names:
+            return
+        self.busy = True
+        self.last_try = time.time()
+        threading.Thread(target=self._run, args=(list(names),), daemon=True).start()
+
+    def _run(self, names):
+        try:
+            q = urllib.request.quote(",".join(names), safe=",")
+            req = urllib.request.Request(f"{self.url}/api/trust?names={q}", headers={"User-Agent": "MineBerryOverlay"})
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                players = json.load(resp).get("players", [])
+            now = time.time()
+            for pl in players:
+                self.cache[pl["name"].lower()] = (now, pl)
+            self.results = players
+            self.error = False
+        except Exception:
+            self.error = True
+        finally:
+            self.busy = False
+
+    def ping(self):
+        """Blocking check used when the address is changed. -> service info or None"""
+        try:
+            req = urllib.request.Request(f"{self.url}/", headers={"User-Agent": "MineBerryOverlay"})
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                info = json.load(resp)
+            return info if info.get("service") else None
+        except Exception:
+            return None
+
+
 # --------------------------------------------------------------------------
 # Dialogs
 # --------------------------------------------------------------------------
@@ -1310,10 +1401,13 @@ class PlayerCard(QDialog):
 
     def update_trust(self):
         level, _, reasons, n = self.ov.tracker.db.trust(self.name, self.ov.tracker.expire_days())
-        self.trust_lbl.setStyleSheet(f"color: {TRUST_COLORS[level]}; font-weight: 600;")
-        self.trust_lbl.setText(self.ov.t("c_trust", level=self.ov.t(f"trust_{level}"), n=n,
-                                         details=self.ov.reason_details(reasons)) if n
-                               else self.ov.t("c_trust_none"))
+        combined, _, _, com = self.ov.tracker.combined_trust(self.name)
+        self.trust_lbl.setStyleSheet(f"color: {TRUST_COLORS[combined]}; font-weight: 600;")
+        lines = [self.ov.t("c_trust", level=self.ov.t(f"trust_{level}"), n=n,
+                           details=self.ov.reason_details(reasons)) if n else self.ov.t("c_trust_none")]
+        if self.ov.community_line(com):
+            lines.append(self.ov.community_line(com))
+        self.trust_lbl.setText("\n".join(lines))
 
     def report(self, reason):
         self.ov.report(self.name, reason)
@@ -1435,6 +1529,8 @@ class Overlay(QWidget):
         self.manual_update_check = False
         self.lang = cfg.get("language") if cfg.get("language") in LANGUAGES else system_language()
         self.hotkeys = WinHotkeys()
+        self.community = CommunityClient()
+        self.community.set_url(cfg.get("community_api"))
 
         self.setWindowTitle("MineBerry Overlay")
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
@@ -1659,6 +1755,9 @@ class Overlay(QWidget):
         m.addAction(self.t("m_progress")).triggered.connect(lambda: ProgressDialog(self).exec())
         m.addAction(self.t("m_import")).triggered.connect(self.import_db)
         m.addAction(self.t("m_screens")).triggered.connect(self.open_screenshots)
+        state = ("✓ " if self.community.url and not self.community.error else
+                 "⚠ " if self.community.url else "")
+        m.addAction(state + self.t("m_community")).triggered.connect(self.set_community)
         m.addSeparator()
         m.addAction(self.t("m_updates")).triggered.connect(self.check_updates_now)
         m.addAction(f'{self.t("m_github")} · v{__version__}').triggered.connect(
@@ -1737,6 +1836,7 @@ class Overlay(QWidget):
             self.refresh()
         elif int(time.time() * 4) % 20 == 0:
             self.refresh_status()
+        self.handle_community()
         self.handle_alerts()
         self.handle_captures()
         self.handle_updates()
@@ -1778,6 +1878,48 @@ class Overlay(QWidget):
         self.tracker.db.clear_reports(name)
         self.show_toast(self.t("t_unreported", name=name))
         self.refresh()
+
+    def handle_community(self):
+        c = self.community
+        if not c.url:
+            return
+        if c.results is not None:
+            for pl in c.results:
+                self.tracker.community[pl["name"].lower()] = pl
+            c.results = None
+            self.tracker.recheck_alerts()
+            self.refresh()
+        if not c.busy and time.time() - c.last_try > (30 if c.error else 2):
+            names = [p["name"] for p in self.tracker.game.values()]
+            c.fetch(c.wanted(names, float(self.cfg.get("community_refresh") or 120)))
+
+    def set_community(self):
+        url, ok = QInputDialog.getText(self, self.t("d_community_title"), self.t("d_community_text"),
+                                       text=self.cfg.get("community_api") or "")
+        if not ok:
+            return
+        url = url.strip().rstrip("/")
+        if url and not url.startswith(("http://", "https://")):
+            url = "http://" + url
+        self.cfg["community_api"] = url
+        save_config(self.cfg)
+        self.community.set_url(url)
+        self.tracker.community.clear()
+        if not url:
+            self.show_toast(self.t("t_community_off"))
+        else:
+            info = self.community.ping()
+            if info:
+                self.show_toast(self.t("t_community_ok", players=info.get("players", 0)), color="#81c995")
+            else:
+                self.show_toast(self.t("t_community_fail"), color="#f28b82")
+        self.refresh()
+
+    def community_line(self, com):
+        if not com or not com.get("reporters"):
+            return ""
+        return self.t("tip_community", level=self.t(f'trust_{com["level"]}'), n=com["reporters"],
+                      details=self.reason_details(com.get("reasons") or {}))
 
     def handle_captures(self):
         if self.tracker.captures:
@@ -1870,12 +2012,14 @@ class Overlay(QWidget):
                 if key == "trust":
                     item.setForeground(QColor(TRUST_COLORS[r["trust"]]))
                     item.setTextAlignment(Qt.AlignCenter)
+                    tips = []
                     if r["reports"]:
-                        _, _, reasons, _ = self.tracker.db.trust(r["name"], self.tracker.expire_days())
-                        item.setToolTip(self.t("tip_trust", level=self.t(f'trust_{r["trust"]}'), n=r["reports"],
-                                               details=self.reason_details(reasons)))
-                    else:
-                        item.setToolTip(self.t("tip_trust_none"))
+                        local_level, _, reasons, _ = self.tracker.db.trust(r["name"], self.tracker.expire_days())
+                        tips.append(self.t("tip_trust", level=self.t(f"trust_{local_level}"),
+                                           n=r["reports"], details=self.reason_details(reasons)))
+                    if self.community_line(r["community"]):
+                        tips.append(self.community_line(r["community"]))
+                    item.setToolTip("\n".join(tips) or self.t("tip_trust_none"))
                 if key in ("player", "fkdr"):
                     f = item.font(); f.setBold(True); item.setFont(f)
                 if c == 0:

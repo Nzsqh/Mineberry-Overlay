@@ -39,6 +39,7 @@ This overlay works around that cleanly: it **only reads your log file**, remembe
 | 🔍 **Log auto-detection** | Minecraft, TLauncher, Lunar Client, Badlion |
 | 🌍 **3 languages** | 🇬🇧 English, 🇫🇷 Français, 🇷🇺 Русский, switched with one click on the flag |
 | 🚨 **Cheat reports & trust** | Report a player for Movement, Combat or Other: 🟢 → 🟡 → 🟠 → 🔴 trust level, alert when a suspect joins |
+| 🌐 **Community database** | A Discord bot (`/report`) + server shared by everyone: the overlay shows the community trust level too |
 | 📸 **Evidence screenshots** | Your screen is captured automatically when an orange / red suspect kills you, or with one key |
 | 🏷️ **Tags and notes** | Mark players as ★ friend, ⚠ dangerous, ☠ cheater or ⚑ teamer, with your own notes |
 | 🔔 **Alerts** | Sound + banner when a sweat or a tagged player joins your waiting room |
@@ -128,7 +129,17 @@ Each player has a **trust level** in the *Trust* column, based on how many diffe
 | 🟠 Orange | 2 | alert when they join, automatic screenshot if they kill you |
 | 🔴 Red | 3+ | same, with the main reason shown |
 
-You can only report a player once per game (reporting again just changes the reason), and **Remove my reports** undoes everything. Reports are stored locally for now; a shared community database is planned.
+You can only report a player once per game (reporting again just changes the reason), and **Remove my reports** undoes everything. These reports stay on your PC.
+
+### Community database
+
+With a community server, everyone shares the same trust levels: players report cheaters on Discord with `/report`, and every overlay connected to the server shows the result.
+
+<img src="assets/community.png" alt="Community trust levels in the overlay" width="560">
+
+In the overlay: **⚙ → Community database…** → paste the server address. The *Trust* column then shows the worst of your own reports and the community level; hover it for details.
+
+To run your own server and Discord bot: **[docs/bot.md](docs/bot.md)**.
 
 > [!NOTE]
 > A report is a **suspicion**, not proof. Only MineBerry staff can ban someone: use the screenshots below to file an official report on the [MineBerry Discord](https://discord.gg/38BpaBT) (*Player report* forum).
@@ -208,7 +219,7 @@ MineBerry's in-game messages aren't all known yet. The overlay saves chat to `ch
 - [x] Global hotkey to show / hide
 - [x] Player blacklist / whitelist with notes
 - [x] Local cheat reports with trust levels and evidence screenshots
-- [ ] Community trust database + Discord bot (`/report` command)
+- [x] Community trust database + Discord bot (`/report` command)
 - [ ] Shortcut editor in the settings menu
 
 ## ❓ FAQ

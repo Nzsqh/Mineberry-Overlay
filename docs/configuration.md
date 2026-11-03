@@ -22,6 +22,8 @@
 | `hotkeys` | `{"toggle": "Insert", "click_through": "Home", "screenshot": "End"}` | Global shortcuts (Windows). Examples: `"F10"`, `"Ctrl+Shift+O"`, `"Alt+Numpad1"`. Restart the overlay after a change. |
 | `auto_screenshot` | `true` | Capture your screen when an orange / red suspect kills you. |
 | `report_expire_days` | `30` | Reports older than this no longer count towards the trust level. |
+| `community_api` | `""` | Address of a community trust server, e.g. `"http://1.2.3.4:25571"`. Also in ⚙ → Community database. See [bot.md](bot.md). |
+| `community_refresh` | `120` | Seconds before a player's community level is fetched again. |
 | `check_updates` | `true` | Check GitHub for a new version on launch. |
 | `team_color_ignore` | `["7", "f", "r"]` | Minecraft colour codes that are not team colours (grey, white, reset). |
 

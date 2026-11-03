@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.0] - 2026-11-03
+
+### Added
+- Community trust server in `bot/`: a Discord bot (`/report`, `/trust`, `/unreport`, `/mod reports|clear|block|unblock`) and a read-only web API, in one Python program.
+- Trust levels counted on distinct reporters, with cooldown, daily limit, minimum account age, expiry and moderator tools.
+- Overlay setting **⚙ → Community database**: the Trust column, alerts and screenshots use the worst of your reports and the community level.
+- Setup guide for the bot and SparkedHost in `docs/bot.md`.
+
 ## [0.3.0] - 2026-11-03
 
 ### Added

@@ -16,3 +16,7 @@ build/
 dist/
 *.spec
 !tests/*.log
+
+# Community bot secrets and data
+bot/config.json
+bot/trust.db
