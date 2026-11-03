@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0] - 2026-11-03
+
+### Added
+- Cheat reports (Movement, Combat, Other) from a right-click or the player card, one per player per game.
+- Trust level per player (green, yellow, orange, red) in a new *Trust* column, with reports expiring after 30 days.
+- Alert when an orange or red player joins.
+- Evidence screenshots of your own screen: automatic when a suspect kills you, manual with `End`, saved in `screenshots/`.
+
+### Changed
+- Notifications now stack (3 max) instead of replacing each other.
+- Wider default window; the KDR column is hidden by default.
+
 ## [0.2.0] - 2026-11-03
 
 ### Added

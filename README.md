@@ -38,6 +38,8 @@ This overlay works around that cleanly: it **only reads your log file**, remembe
 | 🪟 **Unobtrusive overlay** | Transparent, always on top, draggable, resizable, compact mode |
 | 🔍 **Log auto-detection** | Minecraft, TLauncher, Lunar Client, Badlion |
 | 🌍 **3 languages** | 🇬🇧 English, 🇫🇷 Français, 🇷🇺 Русский, switched with one click on the flag |
+| 🚨 **Cheat reports & trust** | Report a player for Movement, Combat or Other: 🟢 → 🟡 → 🟠 → 🔴 trust level, alert when a suspect joins |
+| 📸 **Evidence screenshots** | Your screen is captured automatically when an orange / red suspect kills you, or with one key |
 | 🏷️ **Tags and notes** | Mark players as ★ friend, ⚠ dangerous, ☠ cheater or ⚑ teamer, with your own notes |
 | 🔔 **Alerts** | Sound + banner when a sweat or a tagged player joins your waiting room |
 | 🤝 **Encounter history** | How many times you met someone, and who killed whom |
@@ -94,11 +96,12 @@ Options: `--log PATH` to force a log file, `--lang en|fr|ru` to set the language
 |---|---|
 | Click and drag | Move the overlay |
 | **Double-click** a player | Open their player card |
-| **Right-click** a player | Tag them, open their card, copy `/stat` |
+| **Right-click** a player | Report them, tag them, open their card, copy `/stat` |
 | **Right-click** the column titles | Show / hide columns |
 | ⚙ | Settings: theme, columns, alerts, click-through, auto-hide, progression, import, updates |
 | `Insert` *(Windows)* | Show / hide the overlay from anywhere |
 | `Home` *(Windows)* | Turn click-through on / off |
+| `End` *(Windows)* | Take an evidence screenshot |
 | Bottom-right corner | Resize |
 | `–` / `+` | Compact mode |
 | Flag 🇬🇧 🇫🇷 🇷🇺 | Change the interface language |
@@ -106,9 +109,42 @@ Options: `--log PATH` to force a log file, `--lang en|fr|ru` to set the language
 | Slider | Opacity |
 | ● green / red | Log found / not found |
 
+### Cheat reports and trust level
+
+Right-click a player → **🚨 Report cheating**, then pick a reason:
+
+| Reason | Covers |
+|---|---|
+| 🏃 Movement | scaffold, fly, speed, no-fall… |
+| ⚔ Combat | reach, autoclick, killaura, aim… |
+| ❔ Other | anything else |
+
+Each player has a **trust level** in the *Trust* column, based on how many different games they were reported in during the last 30 days:
+
+| Level | Reports | What happens |
+|---|---|---|
+| 🟢 Green | 0 | nothing |
+| 🟡 Yellow | 1 | shown in the table |
+| 🟠 Orange | 2 | alert when they join, automatic screenshot if they kill you |
+| 🔴 Red | 3+ | same, with the main reason shown |
+
+You can only report a player once per game (reporting again just changes the reason), and **Remove my reports** undoes everything. Reports are stored locally for now; a shared community database is planned.
+
+> [!NOTE]
+> A report is a **suspicion**, not proof. Only MineBerry staff can ban someone: use the screenshots below to file an official report on the [MineBerry Discord](https://discord.gg/38BpaBT) (*Player report* forum).
+
+### Evidence screenshots
+
+The overlay can only capture **your own screen**, never another player's. It saves a PNG in the `screenshots` folder:
+
+- **automatically** when an orange or red suspect (or a ☠ cheater-tagged player) kills you (turn off in ⚙),
+- **manually** with `End` (Windows), named after the most suspicious player in your game.
+
+Open the folder from **⚙ → Open screenshots folder**.
+
 ### Tags, notes and player cards
 
-Right-click a player to give them a tag, or double-click to open their card: stats with leaderboard ranks, how many times you met, kills between you two, and a free note. Tagged players show their icon in the table, and **⚠ / ☠ / ⚑** players trigger an alert when they join your game.
+Right-click a player to give them a tag, or double-click to open their card: stats with leaderboard ranks, trust level and report buttons, how many times you met, kills between you two, and a free note. Tagged players show their icon in the table, and **⚠ / ☠ / ⚑** players trigger an alert when they join your game.
 
 <img src="assets/features.png" alt="Player card and progression chart" width="100%">
 
@@ -144,6 +180,7 @@ Click the flag in the top bar to switch between **English**, **Français** and *
 - **`?`**: player not in your database yet, `/stat` them in the lobby.
 - **~~✝ Name~~**: eliminated (final kill).
 - **Game**: kills `k`, finals `f` and beds 🛏 in the current game.
+- **Trust**: 🟢 🟡 🟠 🔴 report level, with the main reason (🏃 movement, ⚔ combat, ❔ other). Hover it for details.
 - **Met**: how many games you've shared with this player.
 - **Coloured square**: the player's team (from the colour of their name in kill messages).
 - **★ ⚠ ☠ ⚑**: your tags. Hover a name to see your note and your kill history with them.
@@ -158,7 +195,7 @@ Everything lives in `config.json`, created on first launch. Details in **[docs/c
 |---|---|
 | Reading `/stat` | ✅ Matches the real server format |
 | Stats database, overlay, session | ✅ Working |
-| Tags, notes, cards, progression, merge, themes | ✅ Working |
+| Tags, notes, cards, reports, screenshots, progression, merge, themes | ✅ Working |
 | In-game messages (joins, kills, beds) and team colours | 🟡 Assumed formats, to be confirmed |
 
 MineBerry's in-game messages aren't all known yet. The overlay saves chat to `chat_capture.txt` so they can be calibrated: **[docs/calibration.md](docs/calibration.md)** explains how to help.
@@ -170,8 +207,9 @@ MineBerry's in-game messages aren't all known yet. The overlay saves chat to `ch
 - [x] Merge `stats.db` databases between friends
 - [x] Global hotkey to show / hide
 - [x] Player blacklist / whitelist with notes
+- [x] Local cheat reports with trust levels and evidence screenshots
+- [ ] Community trust database + Discord bot (`/report` command)
 - [ ] Shortcut editor in the settings menu
-- [ ] Shared online database between friends
 
 ## ❓ FAQ
 

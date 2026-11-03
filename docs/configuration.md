@@ -14,12 +14,14 @@
 | `window` | `{x, y, w, h}` | Position and size, remembered on close. |
 | `stale_days` | `7` | After this many days, a player goes back into the `/stat` queue. |
 | `capture_chat` | `true` | Copies chat to `chat_capture.txt` (useful for calibration). |
-| `hidden_columns` | `[]` | Columns to hide: `fkdr`, `wlr`, `kdr`, `finals`, `wins`, `games`, `met`, `game`. Also by right-clicking the column titles. |
+| `hidden_columns` | `["kdr"]` | Columns to hide: `trust`, `fkdr`, `wlr`, `kdr`, `finals`, `wins`, `games`, `met`, `game`. Also by right-clicking the column titles. |
 | `alert_fkdr` | `3.0` | Alert when a player with at least this FKDR joins. `0` turns FKDR alerts off. |
 | `alert_sound` | `true` | Play a sound with alerts. |
 | `auto_hide` | `false` | Hide the overlay when Minecraft isn't the active window (Windows). |
 | `game_window_keywords` | `["Minecraft", "Lunar Client", "Badlion"]` | Window title words that count as "the game" for `auto_hide`. Add yours if your launcher has another title. |
-| `hotkeys` | `{"toggle": "Insert", "click_through": "Home"}` | Global shortcuts (Windows). Examples: `"F10"`, `"Ctrl+Shift+O"`, `"Alt+Numpad1"`. Restart the overlay after a change. |
+| `hotkeys` | `{"toggle": "Insert", "click_through": "Home", "screenshot": "End"}` | Global shortcuts (Windows). Examples: `"F10"`, `"Ctrl+Shift+O"`, `"Alt+Numpad1"`. Restart the overlay after a change. |
+| `auto_screenshot` | `true` | Capture your screen when an orange / red suspect kills you. |
+| `report_expire_days` | `30` | Reports older than this no longer count towards the trust level. |
 | `check_updates` | `true` | Check GitHub for a new version on launch. |
 | `team_color_ignore` | `["7", "f", "r"]` | Minecraft colour codes that are not team colours (grey, white, reset). |
 
@@ -80,9 +82,19 @@ Minecraft colour codes (`§a`, `§l`…) are stripped before parsing, so you don
 | Cheater | ☠ | yes |
 | Teamer | ⚑ | yes |
 
+## Trust levels
+
+| Level | Reports in different games (last `report_expire_days`) |
+|---|---|
+| Green | 0 |
+| Yellow | 1 |
+| Orange | 2 (alert + automatic screenshot) |
+| Red | 3 or more |
+
 ## Generated files
 
 | File | Contents |
 |---|---|
-| `stats.db` | SQLite database: players (stats, leaderboard ranks, last update, times met, kills between you, tag, note) and the history of every `/stat` result |
+| `stats.db` | SQLite database: players (stats, leaderboard ranks, last update, times met, kills between you, tag, note), the history of every `/stat` result and your cheat reports |
 | `chat_capture.txt` | Timestamped chat, without colour codes |
+| `screenshots/` | Evidence screenshots, named `date_time_player_reason.png` |

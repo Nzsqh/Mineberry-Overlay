@@ -2,6 +2,7 @@
 stats.db
 config.json
 chat_capture.txt
+screenshots/
 *.log
 
 # Python

@@ -191,3 +191,64 @@ def test_migration_from_v01(tmp_path):
     db = mo.StatsDB(path)
     db.set_tag("Old", "friend")
     assert db.get("Old")["kills"] == 7 and db.get("Old")["tag"] == "friend"
+
+
+# -- cheat reports and trust ------------------------------------------------------
+def test_trust_levels():
+    assert [mo.trust_level(n) for n in range(5)] == [0, 1, 2, 3, 3]
+
+
+def test_one_report_per_game(db):
+    db.add_report("Sus", "combat", "g1")
+    db.add_report("Sus", "movement", "g1")     # same game: only the reason changes
+    level, main, reasons, n = db.trust("sus")
+    assert (level, main, reasons, n) == (1, "movement", {"movement": 1}, 1)
+    db.add_report("Sus", "movement", "g2")
+    db.add_report("Sus", "combat", "g3")
+    level, main, reasons, n = db.trust("Sus")
+    assert level == 3 and n == 3 and main == "movement" and reasons == {"movement": 2, "combat": 1}
+
+
+def test_reports_expire(db):
+    db.add_report("Old", "combat", "g1")
+    db.con.execute("UPDATE reports SET ts = ts - 40 * 86400")
+    assert db.trust("Old", expire_days=30)[0] == 0
+    assert db.trust("Old", expire_days=60)[0] == 1
+
+
+def test_clear_reports(db):
+    db.add_report("Sus", "combat", "g1")
+    db.clear_reports("SUS")
+    assert db.trust("Sus")[3] == 0
+
+
+def test_alert_and_screenshot_for_suspect(cfg, db):
+    for g in ("g1", "g2"):                           # orange
+        db.add_report("Sweaty_God", "combat", g)
+    tr = replay(cfg, db)
+    assert ("Sweaty_God", ("trust", (2, "combat"))) in tr.alerts
+    assert tr.captures == [("Sweaty_God", "combat")]  # he killed xNzsqh_ (you) in the sample
+    assert next(r for r in tr.rows() if r["name"] == "Sweaty_God")["trust"] == 2
+
+
+def test_no_screenshot_when_disabled(cfg, db):
+    cfg["auto_screenshot"] = False
+    for g in ("g1", "g2"):
+        db.add_report("Sweaty_God", "combat", g)
+    assert replay(cfg, db).captures == []
+
+
+def test_cheater_tag_triggers_screenshot(cfg, db):
+    db.set_tag("Sweaty_God", "cheater")
+    assert replay(cfg, db).captures == [("Sweaty_God", "cheater")]
+
+
+def test_report_uses_current_game(cfg, db):
+    tr = replay(cfg, db)
+    tr.report("PvPmaster", "movement")
+    tr.report("PvPmaster", "movement")               # same game: still one
+    assert db.trust("PvPmaster")[3] == 1
+    tr.reset_game()
+    tr.game_id = "another-game"
+    tr.report("PvPmaster", "movement")
+    assert db.trust("PvPmaster")[0] == 2

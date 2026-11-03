@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QSizeGrip, QSlider, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 GITHUB_REPO = "Nzsqh/Mineberry-Overlay"
 IS_WINDOWS = sys.platform.startswith("win")
 
@@ -48,6 +48,7 @@ APP_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path
 CONFIG_PATH = APP_DIR / "config.json"
 DB_PATH = APP_DIR / "stats.db"
 CAPTURE_PATH = APP_DIR / "chat_capture.txt"
+SCREENSHOT_DIR = APP_DIR / "screenshots"
 
 NAME = r"[A-Za-z0-9_]{2,16}"
 RANK_PREFIX = r"(?:\[[^\]]{1,20}\]\s*)?"   # e.g. "[VIP] Name"
@@ -58,15 +59,17 @@ DEFAULT_CONFIG = {
     "language": "",            # "en", "fr" or "ru" (empty = system language)
     "theme": "dark",           # dark, midnight, berry, oled, glass
     "opacity": 0.92,
-    "window": {"x": 40, "y": 40, "w": 600, "h": 380},
-    "hidden_columns": [],      # e.g. ["kdr", "met"]
+    "window": {"x": 40, "y": 40, "w": 690, "h": 390},
+    "hidden_columns": ["kdr"],  # e.g. ["kdr", "met"]
     "stale_days": 7,           # after this, a player's stats need refreshing
     "capture_chat": True,      # writes every chat line to chat_capture.txt
     "alert_fkdr": 3.0,         # alert when a player at or above this FKDR joins (0 = off)
     "alert_sound": True,
     "auto_hide": False,        # hide the overlay when Minecraft isn't the active window (Windows)
     "game_window_keywords": ["Minecraft", "Lunar Client", "Badlion"],
-    "hotkeys": {"toggle": "Insert", "click_through": "Home"},  # Windows only
+    "hotkeys": {"toggle": "Insert", "click_through": "Home", "screenshot": "End"},  # Windows only
+    "auto_screenshot": True,   # capture your screen when an orange/red suspect kills you
+    "report_expire_days": 30,  # reports older than this no longer count
     "check_updates": True,
     "team_color_ignore": ["7", "f", "r"],  # colour codes that are not team colours
     # FKDR colour thresholds: [threshold, colour]
@@ -121,6 +124,16 @@ TAGS = {
 }
 ALERT_TAGS = {"danger", "cheater", "teamer"}
 
+# Cheat reports: reason -> glyph. Trust level 0 green, 1 yellow, 2 orange, 3 red.
+REPORT_REASONS = {"movement": "🏃", "combat": "⚔", "other": "❔"}
+TRUST_COLORS = ["#81c995", "#fdd663", "#f6a04d", "#f28b82"]
+TRUST_THRESHOLDS = (1, 2, 3)   # reports (in different games) needed for yellow / orange / red
+SUSPECT_LEVEL = 2              # orange and above: alert + automatic screenshot
+
+
+def trust_level(count):
+    return sum(count >= t for t in TRUST_THRESHOLDS)
+
 # Minecraft colour codes, used for team colours
 MC_COLORS = {
     "0": "#000000", "1": "#0000AA", "2": "#00AA00", "3": "#00AAAA", "4": "#AA0000",
@@ -157,7 +170,7 @@ def load_config():
 # config.json if you add them yourself (to override the defaults).
 SAVED_KEYS = ("log_path", "username", "language", "theme", "opacity", "window", "hidden_columns",
               "stale_days", "capture_chat", "alert_fkdr", "alert_sound", "auto_hide", "hotkeys",
-              "check_updates")
+              "check_updates", "auto_screenshot", "report_expire_days")
 
 
 def save_config(cfg):
@@ -277,6 +290,13 @@ class StatsDB:
             )"""
         )
         self.con.execute("CREATE INDEX IF NOT EXISTS history_name ON history(name, ts)")
+        self.con.execute(
+            """CREATE TABLE IF NOT EXISTS reports (
+                name TEXT COLLATE NOCASE, reason TEXT, game_id TEXT, ts REAL,
+                source TEXT DEFAULT 'local'
+            )"""
+        )
+        self.con.execute("CREATE INDEX IF NOT EXISTS reports_name ON reports(name, ts)")
         self.con.commit()
 
     def get(self, name):
@@ -336,6 +356,31 @@ class StatsDB:
         self.ensure(name)
         self.con.execute("UPDATE players SET note = ? WHERE name = ?", ((note or "").strip() or None, name))
         self.con.commit()
+
+    # -- cheat reports -----------------------------------------------------------
+    def add_report(self, name, reason, game_id):
+        """One report per player per game: reporting again in the same game only changes the reason."""
+        self.ensure(name)
+        self.con.execute("DELETE FROM reports WHERE name = ? AND game_id = ? AND source = 'local'", (name, game_id))
+        self.con.execute("INSERT INTO reports (name, reason, game_id, ts) VALUES (?, ?, ?, ?)",
+                         (name, reason, game_id, time.time()))
+        self.con.commit()
+
+    def clear_reports(self, name):
+        self.con.execute("DELETE FROM reports WHERE name = ? AND source = 'local'", (name,))
+        self.con.commit()
+
+    def trust(self, name, expire_days=30):
+        """-> (level 0-3, main reason or None, {reason: count}, number of reports)"""
+        since = time.time() - expire_days * 86400
+        rows = self.con.execute(
+            "SELECT reason, COUNT(DISTINCT game_id) AS n FROM reports WHERE name = ? AND ts >= ? GROUP BY reason",
+            (name, since)).fetchall()
+        reasons = {r["reason"]: r["n"] for r in rows}
+        total = self.con.execute(
+            "SELECT COUNT(DISTINCT game_id) FROM reports WHERE name = ? AND ts >= ?", (name, since)).fetchone()[0]
+        main = max(reasons, key=reasons.get) if reasons else None
+        return trust_level(total), main, reasons, total
 
     def to_lookup(self, stale_days, me=None, limit=50):
         limit_ts = time.time() - stale_days * 86400
@@ -431,6 +476,8 @@ class Tracker:
         self.game_ended = False
         self.last_event = 0.0
         self.alerts = []                # (name, reason) waiting to be shown
+        self.captures = []              # (killer, reason) -> automatic screenshots
+        self.game_id = f"g{time.time():.0f}"
         self.session = {"kills": 0, "finals": 0, "deaths": 0, "final_deaths": 0,
                         "beds": 0, "games": 0, "wins": 0, "start": time.time()}
         self.capture = None
@@ -461,6 +508,7 @@ class Tracker:
     # -- game ----------------------------------------------------------------
     def reset_game(self):
         self.game = {}
+        self.game_id = f"g{time.time():.0f}"
         self.game_started = False
         self.game_ended = False
 
@@ -485,12 +533,28 @@ class Tracker:
         st = self.db.get(p["name"]) or {}
         fkdr = player_ratios(st)[0]
         threshold = float(self.cfg.get("alert_fkdr") or 0)
-        if st.get("tag") in ALERT_TAGS:
+        level, reason, _, _ = self.db.trust(p["name"], self.expire_days())
+        if level >= SUSPECT_LEVEL:
+            p["alert"] = ("trust", (level, reason))
+        elif st.get("tag") in ALERT_TAGS:
             p["alert"] = ("tag", st["tag"])
         elif threshold > 0 and fkdr is not None and fkdr >= threshold:
             p["alert"] = ("fkdr", fkdr)
         if p["alert"]:
             self.alerts.append((p["name"], p["alert"]))
+
+    def expire_days(self):
+        return float(self.cfg.get("report_expire_days") or 30)
+
+    def is_suspect(self, name):
+        level, reason, _, _ = self.db.trust(name, self.expire_days())
+        tag = (self.db.get(name) or {}).get("tag")
+        if level >= SUSPECT_LEVEL:
+            return reason or "other"
+        return "cheater" if tag == "cheater" else None
+
+    def report(self, name, reason):
+        self.db.add_report(name, reason, self.game_id)
 
     def team_of(self, raw, name):
         """Team = last colour code written right before the player's name."""
@@ -614,6 +678,9 @@ class Tracker:
                     self.db.add_encounter(victim["name"], my_kills=1, my_finals=int(final))
                 elif self.is_me(victim["name"]):
                     self.db.add_encounter(killer_name, their_kills=1, their_finals=int(final))
+                    suspect = self.is_suspect(killer_name)
+                    if suspect and self.cfg.get("auto_screenshot", True):
+                        self.captures.append((killer_name, suspect))
             if self.is_me(victim["name"]):
                 self.session["deaths"] += 1
                 self.session["final_deaths"] += int(final)
@@ -643,7 +710,9 @@ class Tracker:
         for p in self.game.values():
             st = self.db.get(p["name"]) or {}
             fkdr, wlr, kdr = player_ratios(st)
+            level, reason, _, n_reports = self.db.trust(p["name"], self.expire_days())
             out.append({
+                "trust": level, "trust_reason": reason, "reports": n_reports,
                 **p,
                 "known": st.get("updated") is not None,
                 "fkdr": fkdr, "wlr": wlr, "kdr": kdr,
@@ -680,12 +749,12 @@ class Tracker:
 # Languages
 # --------------------------------------------------------------------------
 LANGUAGES = {"en": "English", "fr": "Français", "ru": "Русский"}
-COLUMN_KEYS = ["player", "fkdr", "wlr", "kdr", "finals", "wins", "games", "met", "game"]
+COLUMN_KEYS = ["player", "trust", "fkdr", "wlr", "kdr", "finals", "wins", "games", "met", "game"]
 THEME_KEYS = ["dark", "midnight", "berry", "oled", "glass"]
 
 TEXTS = {
     "en": {
-        "columns": {"player": "Player", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "finals": "Finals",
+        "columns": {"player": "Player", "trust": "Trust", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "finals": "Finals",
                     "wins": "Wins", "games": "Games", "met": "Met", "game": "Game"},
         "tip_log": "Choose the latest.log file", "tip_lang": "Language", "tip_settings": "Settings",
         "tip_compact": "Collapse / expand", "tip_close": "Close",
@@ -725,12 +794,24 @@ TEXTS = {
         "c_you_on": "You → them: {k} kills, {f} finals", "c_them_on": "Them → you: {k} kills, {f} finals",
         "c_note": "Note", "c_note_ph": "e.g. rushes mid, great bridger, teams with…",
         "c_save": "Save", "c_close": "Close",
+        "reason_movement": "Movement (scaffold, fly, speed…)", "reason_combat": "Combat (reach, autoclick, killaura…)",
+        "reason_other": "Other", "rs_movement": "Movement", "rs_combat": "Combat", "rs_other": "Other",
+        "trust_0": "Green", "trust_1": "Yellow", "trust_2": "Orange", "trust_3": "Red",
+        "r_report": "Report cheating", "r_unreport": "Remove my reports",
+        "t_reported": "{name} reported for {reason}", "t_unreported": "Reports on {name} removed",
+        "t_screenshot": "📸 Screenshot saved: {file}", "t_screenshot_fail": "Couldn't take a screenshot",
+        "alert_trust": "🚨 {name} joined — {level} ({reason})",
+        "tip_trust": "{level} · reported in {n} game(s): {details}", "tip_trust_none": "Never reported",
+        "c_trust": "Trust: {level} · reported in {n} game(s) · {details}", "c_trust_none": "Trust: Green · never reported",
+        "c_report": "Report:", "c_clear": "Remove my reports",
+        "m_auto_screenshot": "Screenshot when a suspect kills me", "m_screens": "Open screenshots folder",
+        "m_hotkeys2": "Shortcuts: {toggle} show / hide · {click} click-through · {shot} screenshot",
         "p_title": "My progression",
         "p_need": "Not enough data yet. Do /stat {name} in the lobby after each session: each result is a point on the chart.",
         "p_since": "Since {date}: +{finals} finals · +{wins} wins · +{games} games · FKDR {a} → {b} · WLR {c} → {d}",
     },
     "fr": {
-        "columns": {"player": "Joueur", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "finals": "Finals",
+        "columns": {"player": "Joueur", "trust": "Confiance", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "finals": "Finals",
                     "wins": "Wins", "games": "Games", "met": "Vu", "game": "Partie"},
         "tip_log": "Choisir le fichier latest.log", "tip_lang": "Langue", "tip_settings": "Réglages",
         "tip_compact": "Réduire / agrandir", "tip_close": "Fermer",
@@ -770,12 +851,24 @@ TEXTS = {
         "c_you_on": "Toi → lui : {k} kills, {f} finals", "c_them_on": "Lui → toi : {k} kills, {f} finals",
         "c_note": "Note", "c_note_ph": "ex : rush mid, bon bridger, team avec…",
         "c_save": "Enregistrer", "c_close": "Fermer",
+        "reason_movement": "Mouvement (scaffold, fly, speed…)", "reason_combat": "Combat (reach, autoclick, killaura…)",
+        "reason_other": "Autre", "rs_movement": "Mouvement", "rs_combat": "Combat", "rs_other": "Autre",
+        "trust_0": "Vert", "trust_1": "Jaune", "trust_2": "Orange", "trust_3": "Rouge",
+        "r_report": "Signaler un cheat", "r_unreport": "Retirer mes signalements",
+        "t_reported": "{name} signalé pour {reason}", "t_unreported": "Signalements sur {name} retirés",
+        "t_screenshot": "📸 Capture enregistrée : {file}", "t_screenshot_fail": "Impossible de prendre la capture",
+        "alert_trust": "🚨 {name} a rejoint — {level} ({reason})",
+        "tip_trust": "{level} · signalé dans {n} partie(s) : {details}", "tip_trust_none": "Jamais signalé",
+        "c_trust": "Confiance : {level} · signalé dans {n} partie(s) · {details}", "c_trust_none": "Confiance : Vert · jamais signalé",
+        "c_report": "Signaler :", "c_clear": "Retirer mes signalements",
+        "m_auto_screenshot": "Capture quand un suspect me tue", "m_screens": "Ouvrir le dossier des captures",
+        "m_hotkeys2": "Raccourcis : {toggle} afficher / masquer · {click} clic à travers · {shot} capture",
         "p_title": "Ma progression",
         "p_need": "Pas encore assez de données. Fais /stat {name} au lobby après chaque session : chaque résultat ajoute un point au graphique.",
         "p_since": "Depuis le {date} : +{finals} finals · +{wins} wins · +{games} parties · FKDR {a} → {b} · WLR {c} → {d}",
     },
     "ru": {
-        "columns": {"player": "Игрок", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "finals": "Финалы",
+        "columns": {"player": "Игрок", "trust": "Доверие", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "finals": "Финалы",
                     "wins": "Победы", "games": "Игры", "met": "Встр.", "game": "Матч"},
         "tip_log": "Выбрать файл latest.log", "tip_lang": "Язык", "tip_settings": "Настройки",
         "tip_compact": "Свернуть / развернуть", "tip_close": "Закрыть",
@@ -816,6 +909,18 @@ TEXTS = {
         "c_you_on": "Ты → он: убийства {k}, финалы {f}", "c_them_on": "Он → ты: убийства {k}, финалы {f}",
         "c_note": "Заметка", "c_note_ph": "например: рашит мид, хорошо бриджит, тимится с…",
         "c_save": "Сохранить", "c_close": "Закрыть",
+        "reason_movement": "Движение (scaffold, fly, speed…)", "reason_combat": "Бой (reach, автокликер, killaura…)",
+        "reason_other": "Другое", "rs_movement": "Движение", "rs_combat": "Бой", "rs_other": "Другое",
+        "trust_0": "Зелёный", "trust_1": "Жёлтый", "trust_2": "Оранжевый", "trust_3": "Красный",
+        "r_report": "Пожаловаться на читы", "r_unreport": "Убрать мои жалобы",
+        "t_reported": "Жалоба на {name}: {reason}", "t_unreported": "Жалобы на {name} убраны",
+        "t_screenshot": "📸 Скриншот сохранён: {file}", "t_screenshot_fail": "Не удалось сделать скриншот",
+        "alert_trust": "🚨 {name} зашёл — {level} ({reason})",
+        "tip_trust": "{level} · жалобы в играх: {n} · {details}", "tip_trust_none": "Жалоб не было",
+        "c_trust": "Доверие: {level} · жалобы в играх: {n} · {details}", "c_trust_none": "Доверие: Зелёный · жалоб не было",
+        "c_report": "Жалоба:", "c_clear": "Убрать мои жалобы",
+        "m_auto_screenshot": "Скриншот, когда меня убивает подозреваемый", "m_screens": "Открыть папку скриншотов",
+        "m_hotkeys2": "Клавиши: {toggle} показать / скрыть · {click} клики сквозь окно · {shot} скриншот",
         "p_title": "Мой прогресс",
         "p_need": "Пока мало данных. Делай /stat {name} в лобби после каждой сессии: каждый результат — точка на графике.",
         "p_since": "С {date}: +{finals} финалов · +{wins} побед · +{games} игр · FKDR {a} → {b} · WLR {c} → {d}",
@@ -1165,6 +1270,23 @@ class PlayerCard(QDialog):
         else:
             lay.addWidget(QLabel(t("c_never"), objectName="muted"))
 
+        # Trust + reports
+        self.trust_lbl = QLabel("")
+        lay.addWidget(self.trust_lbl)
+        rep = QHBoxLayout()
+        rep.addWidget(QLabel(t("c_report"), objectName="muted"))
+        for reason, glyph in REPORT_REASONS.items():
+            b = QPushButton(f'{glyph} {t("rs_" + reason)}')
+            b.setToolTip(t("reason_" + reason))
+            b.clicked.connect(lambda _=False, rs=reason: self.report(rs))
+            rep.addWidget(b)
+        b_clear = QPushButton(t("c_clear"))
+        b_clear.clicked.connect(self.clear_reports)
+        rep.addWidget(b_clear)
+        rep.addStretch(1)
+        lay.addLayout(rep)
+        self.update_trust()
+
         # Note
         lay.addWidget(QLabel(t("c_note"), objectName="muted"))
         self.note = QPlainTextEdit(st.get("note") or "")
@@ -1185,6 +1307,21 @@ class PlayerCard(QDialog):
         btns.addWidget(b_save)
         lay.addLayout(btns)
         self.tag = st.get("tag")
+
+    def update_trust(self):
+        level, _, reasons, n = self.ov.tracker.db.trust(self.name, self.ov.tracker.expire_days())
+        self.trust_lbl.setStyleSheet(f"color: {TRUST_COLORS[level]}; font-weight: 600;")
+        self.trust_lbl.setText(self.ov.t("c_trust", level=self.ov.t(f"trust_{level}"), n=n,
+                                         details=self.ov.reason_details(reasons)) if n
+                               else self.ov.t("c_trust_none"))
+
+    def report(self, reason):
+        self.ov.report(self.name, reason)
+        self.update_trust()
+
+    def clear_reports(self):
+        self.ov.unreport(self.name)
+        self.update_trust()
 
     def pick_tag(self, key):
         self.tag = key
@@ -1350,7 +1487,7 @@ class Overlay(QWidget):
         self.toast.setVisible(False)
         self.toast.setWordWrap(True)
         self.toast_timer = QTimer(self, singleShot=True)
-        self.toast_timer.timeout.connect(lambda: self.toast.setVisible(False))
+        self.toast_timer.timeout.connect(lambda: (self.toast.setVisible(False), setattr(self, "_toast_color", None)))
         lay.addWidget(self.toast)
 
         # Table
@@ -1364,6 +1501,7 @@ class Overlay(QWidget):
         self.table.setMouseTracking(True)
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.Stretch)
+        hh.setMinimumSectionSize(36)
         for i in range(1, len(COLUMN_KEYS)):
             hh.setSectionResizeMode(i, QHeaderView.ResizeToContents)
         hh.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -1402,7 +1540,7 @@ class Overlay(QWidget):
         lay.addWidget(self.footer)
 
         w = cfg.get("window", {})
-        self.setGeometry(w.get("x", 40), w.get("y", 40), w.get("w", 600), w.get("h", 380))
+        self.setGeometry(w.get("x", 40), w.get("y", 40), w.get("w", 690), w.get("h", 390))
         self.setWindowOpacity(cfg.get("opacity", 0.92))
 
         self.apply_theme()
@@ -1507,6 +1645,10 @@ class Overlay(QWidget):
         act.setCheckable(True)
         act.setChecked(bool(self.cfg.get("alert_sound", True)))
         act.triggered.connect(lambda: self.set_cfg("alert_sound", not self.cfg.get("alert_sound", True)))
+        act = m.addAction(self.t("m_auto_screenshot"))
+        act.setCheckable(True)
+        act.setChecked(bool(self.cfg.get("auto_screenshot", True)))
+        act.triggered.connect(lambda: self.set_cfg("auto_screenshot", not self.cfg.get("auto_screenshot", True)))
         alert = m.addMenu(self.t("m_alert_fkdr"))
         for v in (0, 1, 2, 3, 4, 6, 8):
             act = alert.addAction(self.t("m_off") if v == 0 else f"≥ {v}")
@@ -1516,14 +1658,20 @@ class Overlay(QWidget):
         m.addSeparator()
         m.addAction(self.t("m_progress")).triggered.connect(lambda: ProgressDialog(self).exec())
         m.addAction(self.t("m_import")).triggered.connect(self.import_db)
+        m.addAction(self.t("m_screens")).triggered.connect(self.open_screenshots)
         m.addSeparator()
         m.addAction(self.t("m_updates")).triggered.connect(self.check_updates_now)
         m.addAction(f'{self.t("m_github")} · v{__version__}').triggered.connect(
             lambda: QDesktopServices.openUrl(QUrl(f"https://github.com/{GITHUB_REPO}")))
         if IS_WINDOWS and self.hotkeys.callbacks:
             hk = self.cfg.get("hotkeys") or {}
-            info = m.addAction(self.t("m_hotkeys", toggle=hk.get("toggle", "?"), click=hk.get("click_through", "?")))
+            info = m.addAction(self.t("m_hotkeys2", toggle=hk.get("toggle", "?"), click=hk.get("click_through", "?"),
+                                      shot=hk.get("screenshot", "?")))
             info.setEnabled(False)
+
+    def open_screenshots(self):
+        SCREENSHOT_DIR.mkdir(exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(SCREENSHOT_DIR)))
 
     def set_cfg(self, key, value):
         self.cfg[key] = value
@@ -1538,6 +1686,7 @@ class Overlay(QWidget):
         hk = self.cfg.get("hotkeys") or {}
         self.hotkeys.register(hk.get("toggle"), self.toggle_visible)
         self.hotkeys.register(hk.get("click_through"), lambda: self.set_click_through(not self.click_through))
+        self.hotkeys.register(hk.get("screenshot"), self.manual_screenshot)
 
     def toggle_visible(self):
         self.user_hidden = not self.user_hidden
@@ -1567,6 +1716,13 @@ class Overlay(QWidget):
             self.show_toast(self.t("t_click_off"))
 
     def show_toast(self, text, color=None, ms=5000):
+        """Messages pile up (3 max) while the banner is visible, so an alert is never hidden by a later toast."""
+        if self.toast.isVisible() and self.toast_timer.isActive():
+            lines = (self.toast.text().split("\n") + text.split("\n"))[-3:]
+            text = "\n".join(lines)
+            ms = max(ms, self.toast_timer.remainingTime())
+            color = getattr(self, "_toast_color", None) or color
+        self._toast_color = color
         self.toast.setText(text)
         self.toast.setStyleSheet(f"color: {color};" if color else "")
         self.toast.setVisible(not self.compact)
@@ -1582,6 +1738,7 @@ class Overlay(QWidget):
         elif int(time.time() * 4) % 20 == 0:
             self.refresh_status()
         self.handle_alerts()
+        self.handle_captures()
         self.handle_updates()
         if IS_WINDOWS and self.cfg.get("auto_hide"):
             hidden = not foreground_is_game(self.cfg.get("game_window_keywords") or [])
@@ -1594,7 +1751,11 @@ class Overlay(QWidget):
             return
         msgs = []
         for name, (kind, value) in self.tracker.alerts:
-            if kind == "tag":
+            if kind == "trust":
+                level, reason = value
+                msgs.append(self.t("alert_trust", name=name, level=self.t(f"trust_{level}"),
+                                   reason=self.t(f"rs_{reason or 'other'}")))
+            elif kind == "tag":
                 msgs.append(self.t("alert_tag", glyph=TAGS[value][0], name=name, tag=self.t(f"tag_{value}")))
             else:
                 msgs.append(self.t("alert_fkdr", name=name, fkdr=fmt(value)))
@@ -1602,6 +1763,50 @@ class Overlay(QWidget):
         self.show_toast("\n".join(msgs[-3:]), color="#f6a04d", ms=8000)
         if self.cfg.get("alert_sound", True):
             play_alert()
+
+    # -- reports and screenshots --------------------------------------------------
+    def reason_details(self, reasons):
+        return ", ".join(f'{REPORT_REASONS.get(k, "")} {self.t("rs_" + k)} ×{v}'
+                         for k, v in sorted(reasons.items(), key=lambda kv: -kv[1]))
+
+    def report(self, name, reason):
+        self.tracker.report(name, reason)
+        self.show_toast(self.t("t_reported", name=name, reason=self.t("rs_" + reason)), color="#f6a04d")
+        self.refresh()
+
+    def unreport(self, name):
+        self.tracker.db.clear_reports(name)
+        self.show_toast(self.t("t_unreported", name=name))
+        self.refresh()
+
+    def handle_captures(self):
+        if self.tracker.captures:
+            who, reason = self.tracker.captures[-1]
+            self.tracker.captures.clear()
+            QTimer.singleShot(150, lambda: self.take_screenshot(who, reason))
+
+    def manual_screenshot(self):
+        rows = [r for r in self.tracker.rows() if not r["me"]]
+        rows.sort(key=lambda r: -r["trust"])
+        if rows and rows[0]["trust"] > 0:
+            self.take_screenshot(rows[0]["name"], rows[0]["trust_reason"] or "other")
+        else:
+            self.take_screenshot("manual", "screenshot")
+
+    def take_screenshot(self, who, reason):
+        """Captures YOUR screen (the one the overlay is on) as evidence for a report."""
+        try:
+            SCREENSHOT_DIR.mkdir(exist_ok=True)
+            screen = QGuiApplication.screenAt(self.geometry().center()) or QGuiApplication.primaryScreen()
+            pm = screen.grabWindow(0)
+            if pm.isNull():
+                raise RuntimeError("empty capture")
+            fname = f'{time.strftime("%Y-%m-%d_%H-%M-%S")}_{who}_{reason}.png'
+            if not pm.save(str(SCREENSHOT_DIR / fname)):
+                raise RuntimeError("could not save")
+            self.show_toast(self.t("t_screenshot", file=fname), color="#81c995")
+        except Exception:
+            self.show_toast(self.t("t_screenshot_fail"), color="#f28b82")
 
     def handle_updates(self):
         st = self.updates.state
@@ -1644,7 +1849,8 @@ class Overlay(QWidget):
             game = f'{r["kills"]}k {r["finals"]}f' + (f' {r["beds"]}🛏' if r["beds"] else "")
             values = {"player": name, "fkdr": fmt(r["fkdr"]), "wlr": fmt(r["wlr"]), "kdr": fmt(r["kdr"]),
                       "finals": fmt_int(r["s_finals"], sep), "wins": fmt_int(r["s_wins"], sep),
-                      "games": fmt_int(r["s_games"], sep), "met": f'{r["met"]}×', "game": game}
+                      "games": fmt_int(r["s_games"], sep), "met": f'{r["met"]}×', "game": game,
+                      "trust": "●" + (f' {REPORT_REASONS.get(r["trust_reason"], "")}' if r["trust"] else "")}
             for c, key in enumerate(COLUMN_KEYS):
                 item = QTableWidgetItem(values[key])
                 item.setTextAlignment((Qt.AlignLeft if c == 0 else Qt.AlignRight) | Qt.AlignVCenter)
@@ -1661,6 +1867,15 @@ class Overlay(QWidget):
                     item.setForeground(QColor("#fdd663" if r["finals"] else "#9aa0a6"))
                 elif key == "met":
                     item.setForeground(QColor("#9aa0a6"))
+                if key == "trust":
+                    item.setForeground(QColor(TRUST_COLORS[r["trust"]]))
+                    item.setTextAlignment(Qt.AlignCenter)
+                    if r["reports"]:
+                        _, _, reasons, _ = self.tracker.db.trust(r["name"], self.tracker.expire_days())
+                        item.setToolTip(self.t("tip_trust", level=self.t(f'trust_{r["trust"]}'), n=r["reports"],
+                                               details=self.reason_details(reasons)))
+                    else:
+                        item.setToolTip(self.t("tip_trust_none"))
                 if key in ("player", "fkdr"):
                     f = item.font(); f.setBold(True); item.setFont(f)
                 if c == 0:
@@ -1714,6 +1929,12 @@ class Overlay(QWidget):
             act.setCheckable(True)
             act.setChecked(current == key)
             act.triggered.connect(lambda _=False, k=key: (self.tracker.db.set_tag(name, k), self.refresh()))
+        rep = menu.addMenu("🚨 " + self.t("r_report"))
+        for reason, glyph in REPORT_REASONS.items():
+            rep.addAction(f'{glyph}  {self.t("reason_" + reason)}').triggered.connect(
+                lambda _=False, rs=reason: self.report(name, rs))
+        rep.addSeparator()
+        rep.addAction(self.t("r_unreport")).triggered.connect(lambda: self.unreport(name))
         menu.addAction(self.t("copy_name", name=name)).triggered.connect(
             lambda: QGuiApplication.clipboard().setText(f"/stat {name}"))
         menu.exec(self.table.viewport().mapToGlobal(pos))
