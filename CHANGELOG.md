@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Interface available in English, French and Russian, switched from a flag button in the top bar (remembered in `config.json`, defaults to the system language, `--lang` option).
+- Russian variants of the in-game message rules.
+
 ## [0.1.0] - 2026-11-03
 
 First release.

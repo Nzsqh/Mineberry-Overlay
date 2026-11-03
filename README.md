@@ -36,6 +36,7 @@ This overlay works around that cleanly: it **only reads your log file**, remembe
 | 📈 **Session stats** | Your kills, finals, FKDR, beds and wins since launch |
 | 🪟 **Unobtrusive overlay** | Transparent, always on top, draggable, resizable, compact mode |
 | 🔍 **Log auto-detection** | Minecraft, TLauncher, Lunar Client, Badlion |
+| 🌍 **3 languages** | 🇬🇧 English, 🇫🇷 Français, 🇷🇺 Русский, switched with one click on the flag |
 
 ## 📦 Installation
 
@@ -59,7 +60,7 @@ pip install -r requirements.txt
 python mineberry_overlay.py
 ```
 
-Options: `--log PATH` to force a log file, `--replay` to re-read the whole log from the start (handy for testing).
+Options: `--log PATH` to force a log file, `--lang en|fr|ru` to set the language, `--replay` to re-read the whole log from the start (handy for testing).
 </details>
 
 ## 🎮 Usage
@@ -82,9 +83,16 @@ Options: `--log PATH` to force a log file, `--replay` to re-read the whole log f
 | Click and drag | Move the overlay |
 | Bottom-right corner | Resize |
 | `–` / `+` | Compact mode |
+| Flag 🇬🇧 🇫🇷 🇷🇺 | Change the interface language |
 | 📂 | Pick `latest.log` manually |
 | Slider | Opacity |
 | ● green / red | Log found / not found |
+
+### Languages
+
+Click the flag in the top bar to switch between **English**, **Français** and **Русский**. The choice is remembered. On first launch, the overlay follows your system language.
+
+<img src="assets/languages.png" alt="French and Russian interface, language menu" width="100%">
 
 ### Reading the table
 
@@ -114,7 +122,6 @@ MineBerry's in-game messages aren't all known yet. The overlay saves chat to `ch
 - [ ] Merge `stats.db` databases between friends
 - [ ] Global hotkey to show / hide
 - [ ] Player blacklist / whitelist with notes
-- [ ] French translation of the interface
 
 ## ❓ FAQ
 

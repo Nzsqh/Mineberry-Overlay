@@ -19,10 +19,10 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QPoint
-from PySide6.QtGui import QColor, QFont, QGuiApplication
+from PySide6.QtCore import Qt, QTimer, QLocale, QPoint, QRect
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QIcon, QPainter, QPen, QPixmap, QPolygon
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel,
+    QApplication, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
     QPushButton, QSizeGrip, QSlider, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
@@ -41,6 +41,7 @@ RANK_PREFIX = r"(?:\[[^\]]{1,20}\]\s*)?"   # e.g. "[VIP] Name"
 DEFAULT_CONFIG = {
     "log_path": "",            # empty = auto-detect
     "username": "",            # empty = read from "Setting user:" in the log
+    "language": "",            # "en", "fr" or "ru" (empty = system language)
     "opacity": 0.92,
     "window": {"x": 40, "y": 40, "w": 560, "h": 360},
     "stale_days": 7,           # after this, a player's stats need refreshing
@@ -51,24 +52,24 @@ DEFAULT_CONFIG = {
         [2.0, "#f6a04d"], [4.0, "#f28b82"], [8.0, "#c58af9"],
     ],
     # ---- Server messages (TO CALIBRATE against a real latest.log) ----
-    # Each entry is a list of regexes tried in order (French variants included).
+    # Each entry is a list of regexes tried in order (EN / FR / RU variants).
     "patterns": {
         "stat_header": [r"Statistics\s+BedWars\s*[-–—:»>]*\s*(?P<player>" + NAME + r")"],
         "join": [
-            r"^" + RANK_PREFIX + r"(?P<player>" + NAME + r")\s+(?:has joined|joined|a rejoint)\b.*?\((?P<count>\d+)\s*/\s*(?P<max>\d+)\)",
+            r"^" + RANK_PREFIX + r"(?P<player>" + NAME + r")\s+(?:has joined|joined|a rejoint|присоединил(?:ся|ась)).*?\((?P<count>\d+)\s*/\s*(?P<max>\d+)\)",
         ],
         "quit": [
-            r"^" + RANK_PREFIX + r"(?P<player>" + NAME + r")\s+(?:has quit|left|a quitté)\b",
+            r"^" + RANK_PREFIX + r"(?P<player>" + NAME + r")\s+(?:has quit|left|a quitté|вышел|вышла|покинул)",
         ],
-        "game_start": [r"(?i)^the game has started", r"(?i)la partie a commencé"],
+        "game_start": [r"(?i)^the game has started", r"(?i)la partie a commencé", r"(?i)игра началась"],
         "kill": [
-            r"^(?P<victim>" + NAME + r")\s+(?:was killed by|was slain by|was shot by|was knocked into the void by|was thrown into the void by|a été tué par)\s+(?P<killer>" + NAME + r")",
-            r"^(?P<victim>" + NAME + r")\s+(?:died|fell into the void|est mort)",
+            r"^(?P<victim>" + NAME + r")\s+(?:was killed by|was slain by|was shot by|was knocked into the void by|was thrown into the void by|a été tué par|был убит|была убита)\s+(?P<killer>" + NAME + r")",
+            r"^(?P<victim>" + NAME + r")\s+(?:died|fell into the void|est mort|умер|умерла|упал в бездну)",
         ],
-        "final_marker": [r"(?i)FINAL KILL"],
+        "final_marker": [r"(?i)FINAL KILL", r"(?i)ФИНАЛЬНОЕ УБИЙСТВО"],
         "bed": [r"(?i)BED DESTRUCTION.*?\bby\s+(?P<player>" + NAME + r")", r"(?i)bed .*?(?:destroyed|broken) by\s+(?P<player>" + NAME + r")"],
-        "game_end": [r"(?i)^\s*(?:winner|victory|game over|vous avez gagné|victoire)"],
-        "win": [r"(?i)^\s*(?:victory|you won|vous avez gagné|victoire)"],
+        "game_end": [r"(?i)^\s*(?:winner|victory|game over|vous avez gagné|victoire|победа)"],
+        "win": [r"(?i)^\s*(?:victory|you won|vous avez gagné|victoire|победа|вы победили)"],
     },
 }
 
@@ -115,7 +116,7 @@ def load_config():
 
 # Only these keys are written automatically: "patterns" only end up in
 # config.json if you add them yourself (to override the defaults).
-SAVED_KEYS = ("log_path", "username", "opacity", "window", "stale_days", "capture_chat")
+SAVED_KEYS = ("log_path", "username", "language", "opacity", "window", "stale_days", "capture_chat")
 
 
 def save_config(cfg):
@@ -515,7 +516,129 @@ QSlider::groove:horizontal { height: 4px; background: rgba(255,255,255,30); bord
 QSlider::handle:horizontal { width: 10px; margin: -4px 0; border-radius: 5px; background: #e8eaed; }
 """
 
-COLUMNS = ["Player", "FKDR", "WLR", "KDR", "Finals", "Wins", "Games", "Game"]
+# --------------------------------------------------------------------------
+# Languages
+# --------------------------------------------------------------------------
+LANGUAGES = {"en": "English", "fr": "Français", "ru": "Русский"}
+
+TEXTS = {
+    "en": {
+        "columns": ["Player", "FKDR", "WLR", "KDR", "Finals", "Wins", "Games", "Game"],
+        "tip_log": "Choose the latest.log file",
+        "tip_lang": "Language",
+        "tip_compact": "Collapse / expand",
+        "tip_close": "Close",
+        "tip_copy": "Copies the next /stat command. Paste it in chat in the lobby (Ctrl+V).",
+        "tip_opacity": "Opacity",
+        "empty": "Waiting for a game… Players will show up here.",
+        "unknown_user": "unknown username",
+        "status": "{user} · {n} players in database",
+        "no_log": "latest.log not found — click 📂",
+        "you": "you",
+        "session": "Session ({mins} min): {kills} kills · {finals} finals · FKDR {fkdr} · {beds} beds · {wins}/{games} wins",
+        "queue_one": "{n} player to look up in the lobby",
+        "queue_many": "{n} players to look up in the lobby",
+        "queue_none": "Every player you met is up to date ✓",
+        "copy": "Copy /stat",
+        "copy_name": "Copy /stat {name}",
+        "copied": "Copied ✓ (Ctrl+V in chat)",
+        "choose_log": "Choose latest.log",
+        "all_files": "All files",
+    },
+    "fr": {
+        "columns": ["Joueur", "FKDR", "WLR", "KDR", "Finals", "Wins", "Games", "Partie"],
+        "tip_log": "Choisir le fichier latest.log",
+        "tip_lang": "Langue",
+        "tip_compact": "Réduire / agrandir",
+        "tip_close": "Fermer",
+        "tip_copy": "Copie la prochaine commande /stat. Colle-la dans le chat au lobby (Ctrl+V).",
+        "tip_opacity": "Opacité",
+        "empty": "En attente d'une partie… Les joueurs apparaîtront ici.",
+        "unknown_user": "pseudo inconnu",
+        "status": "{user} · {n} joueurs en base",
+        "no_log": "latest.log introuvable — clique sur 📂",
+        "you": "toi",
+        "session": "Session ({mins} min) : {kills} kills · {finals} finals · FKDR {fkdr} · {beds} lits · {wins}/{games} wins",
+        "queue_one": "{n} joueur à chercher au lobby",
+        "queue_many": "{n} joueurs à chercher au lobby",
+        "queue_none": "Tous les joueurs croisés sont à jour ✓",
+        "copy": "Copier /stat",
+        "copy_name": "Copier /stat {name}",
+        "copied": "Copié ✓ (Ctrl+V dans le chat)",
+        "choose_log": "Choisir latest.log",
+        "all_files": "Tous les fichiers",
+    },
+    "ru": {
+        "columns": ["Игрок", "FKDR", "WLR", "KDR", "Финалы", "Победы", "Игры", "Матч"],
+        "tip_log": "Выбрать файл latest.log",
+        "tip_lang": "Язык",
+        "tip_compact": "Свернуть / развернуть",
+        "tip_close": "Закрыть",
+        "tip_copy": "Копирует следующую команду /stat. Вставь её в чат в лобби (Ctrl+V).",
+        "tip_opacity": "Прозрачность",
+        "empty": "Ожидание игры… Здесь появятся игроки.",
+        "unknown_user": "ник неизвестен",
+        "status": "{user} · игроков в базе: {n}",
+        "no_log": "latest.log не найден — нажми 📂",
+        "you": "ты",
+        "session": "Сессия ({mins} мин): убийства {kills} · финалы {finals} · FKDR {fkdr} · кровати {beds} · победы {wins}/{games}",
+        "queue_one": "{n} игрок для проверки в лобби",
+        "queue_few": "{n} игрока для проверки в лобби",
+        "queue_many": "{n} игроков для проверки в лобби",
+        "queue_none": "Все встреченные игроки актуальны ✓",
+        "copy": "Копировать /stat",
+        "copy_name": "Копировать /stat {name}",
+        "copied": "Скопировано ✓ (Ctrl+V в чат)",
+        "choose_log": "Выбрать latest.log",
+        "all_files": "Все файлы",
+    },
+}
+
+
+def system_language():
+    code = QLocale.system().name()[:2].lower()
+    return code if code in LANGUAGES else "en"
+
+
+def plural_key(lang, n):
+    if lang == "ru":
+        if n % 10 == 1 and n % 100 != 11:
+            return "queue_one"
+        if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+            return "queue_few"
+        return "queue_many"
+    return "queue_one" if n == 1 else "queue_many"
+
+
+def flag_icon(lang, w=21, h=14):
+    """Draws the flag in code: emoji flags don't render on Windows."""
+    pm = QPixmap(w, h)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    if lang == "fr":
+        for i, c in enumerate(("#0055A4", "#FFFFFF", "#EF4135")):
+            p.fillRect(QRect(i * w // 3, 0, w // 3 + 1, h), QColor(c))
+    elif lang == "ru":
+        for i, c in enumerate(("#FFFFFF", "#0039A6", "#D52B1E")):
+            p.fillRect(QRect(0, i * h // 3, w, h // 3 + 1), QColor(c))
+    else:  # Union Jack, simplified
+        p.fillRect(QRect(0, 0, w, h), QColor("#012169"))
+        p.setPen(QPen(QColor("#FFFFFF"), 3.2))
+        p.drawLine(0, 0, w, h)
+        p.drawLine(0, h, w, 0)
+        p.setPen(QPen(QColor("#C8102E"), 1.2))
+        p.drawLine(0, 0, w, h)
+        p.drawLine(0, h, w, 0)
+        p.fillRect(QRect(w // 2 - 2, 0, 5, h), QColor("#FFFFFF"))
+        p.fillRect(QRect(0, h // 2 - 2, w, 5), QColor("#FFFFFF"))
+        p.fillRect(QRect(w // 2 - 1, 0, 3, h), QColor("#C8102E"))
+        p.fillRect(QRect(0, h // 2 - 1, w, 3), QColor("#C8102E"))
+    p.setPen(QPen(QColor(0, 0, 0, 60), 1))
+    p.setBrush(Qt.NoBrush)
+    p.drawRect(0, 0, w - 1, h - 1)
+    p.end()
+    return QIcon(pm)
 
 
 def fmt(v, digits=2):
@@ -524,8 +647,16 @@ def fmt(v, digits=2):
     return f"{v:.{digits}f}"
 
 
-def fmt_int(v):
-    return "?" if v is None else f"{v:,}"
+def fmt_int(v, sep=","):
+    return "?" if v is None else f"{v:,}".replace(",", sep)
+
+
+MENU_STYLE = """
+QMenu { background: #16171d; color: #e8eaed; border: 1px solid rgba(255,255,255,40); border-radius: 8px; padding: 4px; }
+QMenu::item { padding: 5px 14px 5px 8px; border-radius: 5px; }
+QMenu::item:selected { background: rgba(255,255,255,30); }
+QMenu::icon { padding-left: 6px; }
+"""
 
 
 class Overlay(QWidget):
@@ -535,6 +666,7 @@ class Overlay(QWidget):
         self.drag_pos = None
         self.compact = False
         self.queue = []
+        self.lang = cfg.get("language") if cfg.get("language") in LANGUAGES else system_language()
 
         self.setWindowTitle("MineBerry Overlay")
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
@@ -559,19 +691,27 @@ class Overlay(QWidget):
         head.addWidget(title)
         head.addSpacing(6)
         head.addWidget(self.status, 1)
-        b_log = QPushButton("📂", objectName="icon", toolTip="Choose the latest.log file")
-        b_log.clicked.connect(self.choose_log)
-        self.b_compact = QPushButton("–", objectName="icon", toolTip="Collapse / expand")
+
+        self.b_lang = QPushButton(objectName="icon")
+        self.lang_menu = QMenu(self)
+        self.lang_menu.setStyleSheet(MENU_STYLE)
+        for code, label in LANGUAGES.items():
+            act = self.lang_menu.addAction(flag_icon(code), label)
+            act.triggered.connect(lambda _=False, c=code: self.set_language(c))
+        self.b_lang.clicked.connect(
+            lambda: self.lang_menu.exec(self.b_lang.mapToGlobal(self.b_lang.rect().bottomLeft())))
+        self.b_log = QPushButton("📂", objectName="icon")
+        self.b_log.clicked.connect(self.choose_log)
+        self.b_compact = QPushButton("–", objectName="icon")
         self.b_compact.clicked.connect(self.toggle_compact)
-        b_close = QPushButton("✕", objectName="icon", toolTip="Close")
-        b_close.clicked.connect(self.close)
-        for b in (b_log, self.b_compact, b_close):
+        self.b_close = QPushButton("✕", objectName="icon")
+        self.b_close.clicked.connect(self.close)
+        for b in (self.b_lang, self.b_log, self.b_compact, self.b_close):
             head.addWidget(b)
         lay.addLayout(head)
 
         # Table
-        self.table = QTableWidget(0, len(COLUMNS))
-        self.table.setHorizontalHeaderLabels(COLUMNS)
+        self.table = QTableWidget(0, 8)
         self.table.verticalHeader().setVisible(False)
         self.table.setShowGrid(False)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -580,11 +720,11 @@ class Overlay(QWidget):
         self.table.verticalHeader().setDefaultSectionSize(22)
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.Stretch)
-        for i in range(1, len(COLUMNS)):
+        for i in range(1, 8):
             hh.setSectionResizeMode(i, QHeaderView.ResizeToContents)
         lay.addWidget(self.table, 1)
 
-        self.empty = QLabel("Waiting for a game… Players will show up here.", objectName="muted")
+        self.empty = QLabel("", objectName="muted")
         self.empty.setAlignment(Qt.AlignCenter)
         lay.addWidget(self.empty)
 
@@ -598,12 +738,11 @@ class Overlay(QWidget):
         row = QHBoxLayout()
         self.queue_lbl = QLabel("", objectName="muted")
         row.addWidget(self.queue_lbl, 1)
-        self.b_copy = QPushButton("Copy /stat", objectName="accent",
-                                  toolTip="Copies the next /stat command. Paste it in chat in the lobby (Ctrl+V).")
+        self.b_copy = QPushButton("", objectName="accent")
         self.b_copy.clicked.connect(self.copy_next)
         row.addWidget(self.b_copy)
         row.addSpacing(8)
-        self.slider = QSlider(Qt.Horizontal, toolTip="Opacity")
+        self.slider = QSlider(Qt.Horizontal)
         self.slider.setRange(30, 100)
         self.slider.setFixedWidth(70)
         self.slider.setValue(int(cfg.get("opacity", 0.92) * 100))
@@ -620,6 +759,29 @@ class Overlay(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(250)
+        self.apply_language()
+
+    # -- language ----------------------------------------------------------------
+    def t(self, key, **kw):
+        text = TEXTS[self.lang].get(key, TEXTS["en"].get(key, key))
+        return text.format(**kw) if kw else text
+
+    def set_language(self, code):
+        self.lang = code
+        self.cfg["language"] = code
+        save_config(self.cfg)
+        self.apply_language()
+
+    def apply_language(self):
+        self.b_lang.setIcon(flag_icon(self.lang))
+        self.b_lang.setToolTip(f'{self.t("tip_lang")} · {LANGUAGES[self.lang]}')
+        self.b_log.setToolTip(self.t("tip_log"))
+        self.b_compact.setToolTip(self.t("tip_compact"))
+        self.b_close.setToolTip(self.t("tip_close"))
+        self.b_copy.setToolTip(self.t("tip_copy"))
+        self.slider.setToolTip(self.t("tip_opacity"))
+        self.table.setHorizontalHeaderLabels(self.t("columns"))
+        self.empty.setText(self.t("empty"))
         self.refresh()
 
     # -- loop ------------------------------------------------------------------
@@ -635,24 +797,25 @@ class Overlay(QWidget):
     def refresh_status(self):
         ok = self.tailer.path is not None and self.tailer.path.exists()
         self.dot.setStyleSheet(f"color: {'#81c995' if ok else '#f28b82'}; font-size: 10px;")
-        user = self.tracker.username or "unknown username"
-        self.status.setText(f"{user} · {self.tracker.db.count()} players in database" if ok
-                            else "latest.log not found — click 📂")
+        user = self.tracker.username or self.t("unknown_user")
+        self.status.setText(self.t("status", user=user, n=self.tracker.db.count()) if ok
+                            else self.t("no_log"))
 
     def refresh(self):
         self.refresh_status()
         rows = self.tracker.rows()
+        sep = "," if self.lang == "en" else "\u202f"  # thin space in FR / RU
         self.table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             color = QColor(self.fkdr_color(r["fkdr"]))
-            name = r["name"] + ("  (you)" if r["me"] else "")
+            name = r["name"] + (f'  ({self.t("you")})' if r["me"] else "")
             if r["final_dead"]:
                 name = "✝ " + name
             elif r["left"]:
                 name = name + "  ⇠"
             game = f'{r["kills"]}k {r["finals"]}f' + (f' {r["beds"]}🛏' if r["beds"] else "")
             cells = [name, fmt(r["fkdr"]), fmt(r["wlr"]), fmt(r["kdr"]),
-                     fmt_int(r["s_finals"]), fmt_int(r["s_wins"]), fmt_int(r["s_games"]), game]
+                     fmt_int(r["s_finals"], sep), fmt_int(r["s_wins"], sep), fmt_int(r["s_games"], sep), game]
             for c, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setTextAlignment((Qt.AlignLeft if c == 0 else Qt.AlignRight) | Qt.AlignVCenter)
@@ -673,18 +836,14 @@ class Overlay(QWidget):
         self.empty.setVisible(not has_rows and not self.compact)
 
         s = self.tracker.session
-        fk = ratio(s["finals"], s["final_deaths"])
-        mins = int((time.time() - s["start"]) / 60)
-        self.session_lbl.setText(
-            f'Session ({mins} min): {s["kills"]} kills · {s["finals"]} finals · FKDR {fmt(fk)} · '
-            f'{s["beds"]} beds · {s["wins"]}/{s["games"]} wins'
-        )
+        self.session_lbl.setText(self.t(
+            "session", mins=int((time.time() - s["start"]) / 60), kills=s["kills"], finals=s["finals"],
+            fkdr=fmt(ratio(s["finals"], s["final_deaths"])), beds=s["beds"], wins=s["wins"], games=s["games"]))
         self.queue = self.tracker.lookup_queue()
         n = len(self.queue)
-        self.queue_lbl.setText(f"{n} player{'s' if n > 1 else ''} to look up in the lobby" if n
-                               else "Every player you met is up to date ✓")
+        self.queue_lbl.setText(self.t(plural_key(self.lang, n), n=n) if n else self.t("queue_none"))
         self.b_copy.setEnabled(bool(n))
-        self.b_copy.setText(f"Copy /stat {self.queue[0]}" if n else "Copy /stat")
+        self.b_copy.setText(self.t("copy_name", name=self.queue[0]) if n else self.t("copy"))
 
     def fkdr_color(self, v):
         col = "#9aa0a6"
@@ -705,12 +864,13 @@ class Overlay(QWidget):
         self.tracker.db.con.execute("UPDATE players SET last_seen = last_seen - 1e7 WHERE name = ?", (name,))
         self.tracker.db.con.commit()
         self.refresh()
-        self.b_copy.setText("Copied ✓ (Ctrl+V in chat)")
+        self.b_copy.setText(self.t("copied"))
         QTimer.singleShot(1200, self.refresh)
 
     def choose_log(self):
         start = str(self.tailer.path.parent) if self.tailer.path else str(Path.home())
-        path, _ = QFileDialog.getOpenFileName(self, "Choose latest.log", start, "Log (*.log);;All files (*)")
+        path, _ = QFileDialog.getOpenFileName(self, self.t("choose_log"), start,
+                                              f'Log (*.log);;{self.t("all_files")} (*)')
         if path:
             self.tailer.set_path(path)
             self.cfg["log_path"] = path
@@ -754,9 +914,12 @@ def main():
     ap = argparse.ArgumentParser(description="MineBerry BedWars Overlay")
     ap.add_argument("--log", help="path to latest.log")
     ap.add_argument("--replay", action="store_true", help="re-read the whole log from the start")
+    ap.add_argument("--lang", choices=list(LANGUAGES), help="interface language")
     args = ap.parse_args()
 
     cfg = load_config()
+    if args.lang:
+        cfg["language"] = args.lang
     if not CONFIG_PATH.exists():
         save_config(cfg)
 
