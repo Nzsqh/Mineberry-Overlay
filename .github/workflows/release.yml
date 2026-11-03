@@ -1,11 +1,18 @@
 # Construit MineBerryOverlay.exe et le publie dans les Releases
-# à chaque tag de version (ex : git tag v0.1.0 && git push --tags)
+# quand une release est publiée sur GitHub, ou à chaque tag de version
+# (ex : git tag v0.1.0 && git push --tags)
 name: Build Windows
 
 on:
+  release:
+    types: [published]
   push:
     tags: ["v*"]
   workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
