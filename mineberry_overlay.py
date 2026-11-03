@@ -25,14 +25,14 @@ from pathlib import Path
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QLocale, QPoint, QPointF, QRect, Qt, QTimer, QUrl
 from PySide6.QtGui import (
-    QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QPainter, QPainterPath, QPen, QPixmap,
+    QColor, QCursor, QDesktopServices, QFont, QGuiApplication, QIcon, QPainter, QPainterPath, QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QInputDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QMenu,
-    QPlainTextEdit, QPushButton, QSizeGrip, QSlider, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QPlainTextEdit, QPushButton, QSizeGrip, QSlider, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-__version__ = "0.4.1"
+__version__ = "0.4.2"
 GITHUB_REPO = "Nzsqh/Mineberry-Overlay"
 IS_WINDOWS = sys.platform.startswith("win")
 
@@ -801,8 +801,11 @@ TEXTS = {
         "m_import": "Import a friend's database…", "m_progress": "My progression…",
         "m_updates": "Check for updates", "m_github": "GitHub page", "m_hotkeys": "Shortcuts: {toggle} show / hide · {click} click-through",
         "r_open": "Player card…", "r_tag": "Tag",
-        "t_click_on": "Click-through on — {key} to turn it off", "t_click_off": "Click-through off",
-        "t_click_no_key": "Click-through on — reopen the overlay to turn it off",
+        "t_click_on": "Click-through on — to click the overlay: hold Ctrl over it, press {key}, or use the tray icon",
+        "t_click_off": "Click-through off",
+        "t_click_no_key": "Click-through on — to turn it off, use the tray icon (next to the clock)",
+        "s_click": "👻 click-through · hold Ctrl over the overlay to use it",
+        "tray_toggle": "Show / hide the overlay", "tray_quit": "Quit",
         "t_imported": "{n} players imported", "t_import_fail": "This file isn't an overlay database",
         "t_update": "Version {v} is available — click ⬆", "t_uptodate": "You're up to date (v{v})",
         "t_update_fail": "Couldn't check for updates",
@@ -864,8 +867,11 @@ TEXTS = {
         "m_import": "Importer la base d'un pote…", "m_progress": "Ma progression…",
         "m_updates": "Vérifier les mises à jour", "m_github": "Page GitHub", "m_hotkeys": "Raccourcis : {toggle} afficher / masquer · {click} clic à travers",
         "r_open": "Fiche joueur…", "r_tag": "Tag",
-        "t_click_on": "Clic à travers activé — {key} pour le désactiver", "t_click_off": "Clic à travers désactivé",
-        "t_click_no_key": "Clic à travers activé — relance l'overlay pour le désactiver",
+        "t_click_on": "Clic à travers activé — pour cliquer sur l'overlay : maintiens Ctrl dessus, appuie sur {key} ou utilise l'icône près de l'horloge",
+        "t_click_off": "Clic à travers désactivé",
+        "t_click_no_key": "Clic à travers activé — pour le désactiver, utilise l'icône près de l'horloge",
+        "s_click": "👻 clic à travers · maintiens Ctrl sur l'overlay pour l'utiliser",
+        "tray_toggle": "Afficher / masquer l'overlay", "tray_quit": "Quitter",
         "t_imported": "{n} joueurs importés", "t_import_fail": "Ce fichier n'est pas une base de l'overlay",
         "t_update": "La version {v} est disponible — clique sur ⬆", "t_uptodate": "Tu es à jour (v{v})",
         "t_update_fail": "Impossible de vérifier les mises à jour",
@@ -928,8 +934,11 @@ TEXTS = {
         "m_import": "Импортировать базу друга…", "m_progress": "Мой прогресс…",
         "m_updates": "Проверить обновления", "m_github": "Страница на GitHub", "m_hotkeys": "Клавиши: {toggle} показать / скрыть · {click} клики сквозь окно",
         "r_open": "Карточка игрока…", "r_tag": "Метка",
-        "t_click_on": "Клики сквозь окно включены — {key}, чтобы выключить", "t_click_off": "Клики сквозь окно выключены",
-        "t_click_no_key": "Клики сквозь окно включены — перезапусти оверлей, чтобы выключить",
+        "t_click_on": "Клики сквозь окно включены — чтобы нажать на оверлей: держи Ctrl над ним, нажми {key} или используй значок у часов",
+        "t_click_off": "Клики сквозь окно выключены",
+        "t_click_no_key": "Клики сквозь окно включены — выключить можно через значок у часов",
+        "s_click": "👻 клики сквозь окно · держи Ctrl над оверлеем, чтобы им пользоваться",
+        "tray_toggle": "Показать / скрыть оверлей", "tray_quit": "Выход",
         "t_imported": "Импортировано игроков: {n}", "t_import_fail": "Этот файл не является базой оверлея",
         "t_update": "Доступна версия {v} — нажми ⬆", "t_uptodate": "У тебя последняя версия (v{v})",
         "t_update_fail": "Не удалось проверить обновления",
@@ -1683,9 +1692,14 @@ class Overlay(QWidget):
         self.setGeometry(w.get("x", 40), w.get("y", 40), w.get("w", 690), w.get("h", 390))
         self.setWindowOpacity(cfg.get("opacity", 0.92))
 
+        self.peeking = False
+        self.setup_tray()
         self.apply_theme()
         self.apply_columns()
         self.setup_hotkeys()
+        self.peek_timer = QTimer(self)
+        self.peek_timer.timeout.connect(self.check_peek)
+        self.peek_timer.start(80)
         if cfg.get("check_updates", True):
             self.updates.start()
 
@@ -1709,6 +1723,7 @@ class Overlay(QWidget):
         self.apply_language()
 
     def apply_language(self):
+        self.retranslate_tray()
         self.b_lang.setIcon(flag_icon(self.lang))
         self.b_lang.setToolTip(f'{self.t("tip_lang")} · {LANGUAGES[self.lang]}')
         self.b_settings.setToolTip(self.t("tip_settings"))
@@ -1833,6 +1848,11 @@ class Overlay(QWidget):
         self.hotkeys.register(hk.get("screenshot"), self.manual_screenshot)
 
     def toggle_visible(self):
+        if self.isMinimized() or (self.user_hidden is False and not self.isVisible() and not self.auto_hidden):
+            self.user_hidden = False
+            self.showNormal()
+            self.raise_()
+            return
         if self.isMinimized():
             self.user_hidden = False
             self.showNormal()
@@ -1855,7 +1875,8 @@ class Overlay(QWidget):
 
     def set_click_through(self, on):
         self.click_through = on
-        self.setWindowFlag(Qt.WindowTransparentForInput, on)
+        self.peeking = False
+        self.set_input_transparent(on)
         if not self.user_hidden and not self.auto_hidden:
             self.show()
         key = (self.cfg.get("hotkeys") or {}).get("click_through")
@@ -1863,6 +1884,72 @@ class Overlay(QWidget):
             self.show_toast(self.t("t_click_on", key=key) if self.hotkeys.callbacks else self.t("t_click_no_key"))
         else:
             self.show_toast(self.t("t_click_off"))
+        if getattr(self, "tray_click", None):
+            self.tray_click.setChecked(on)
+        self.refresh_status()
+
+    def set_input_transparent(self, on):
+        """Lets mouse clicks go through the overlay (or not)."""
+        if IS_WINDOWS:
+            try:   # WS_EX_TRANSPARENT: instant, no window re-creation, no flicker
+                hwnd = int(self.winId())
+                user32 = ctypes.windll.user32
+                ex = user32.GetWindowLongW(hwnd, -20)
+                flags = 0x00080000 | 0x00000020          # WS_EX_LAYERED | WS_EX_TRANSPARENT
+                user32.SetWindowLongW(hwnd, -20, (ex | flags) if on else (ex & ~0x00000020))
+                return
+            except Exception:
+                pass
+        self.setWindowFlag(Qt.WindowTransparentForInput, on)
+        self._minbox = False
+        if not self.user_hidden and not self.auto_hidden:
+            self.show()
+
+    def check_peek(self):
+        """While click-through is on, holding Ctrl over the overlay makes it clickable
+        again until the mouse leaves it."""
+        if not self.click_through or not self.isVisible():
+            return
+        over = self.frameGeometry().contains(QCursor.pos())
+        if IS_WINDOWS:
+            ctrl = bool(ctypes.windll.user32.GetAsyncKeyState(0x11) & 0x8000)
+        else:
+            ctrl = bool(QGuiApplication.queryKeyboardModifiers() & Qt.ControlModifier)
+        if not self.peeking and over and ctrl:
+            self.peeking = True
+            self.set_input_transparent(False)
+            self.refresh_status()
+        elif self.peeking and not over:
+            self.peeking = False
+            self.set_input_transparent(True)
+            self.refresh_status()
+
+    def setup_tray(self):
+        """Tray icon next to the clock: always reachable, even in click-through mode."""
+        self.tray = None
+        self.tray_click = None
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        self.tray = QSystemTrayIcon(app_icon(), self)
+        self.tray.setToolTip(f"MineBerry Overlay {__version__}")
+        menu = QMenu()
+        menu.setStyleSheet(style_for(self.cfg.get("theme")))
+        self.tray_toggle = menu.addAction("", self.toggle_visible)
+        self.tray_click = menu.addAction("", lambda: self.set_click_through(not self.click_through))
+        self.tray_click.setCheckable(True)
+        menu.addSeparator()
+        self.tray_quit = menu.addAction("", self.close)
+        self.tray_menu = menu
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(
+            lambda reason: self.toggle_visible() if reason == QSystemTrayIcon.Trigger else None)
+        self.tray.show()
+
+    def retranslate_tray(self):
+        if getattr(self, "tray", None):
+            self.tray_toggle.setText(self.t("tray_toggle"))
+            self.tray_click.setText(self.t("m_click_through"))
+            self.tray_quit.setText(self.t("tray_quit"))
 
     def show_toast(self, text, color=None, ms=5000):
         """Messages pile up (3 max) while the banner is visible, so an alert is never hidden by a later toast."""
@@ -2021,7 +2108,8 @@ class Overlay(QWidget):
         ok = self.tailer.path is not None and self.tailer.path.exists()
         self.dot.setStyleSheet(f"color: {'#81c995' if ok else '#f28b82'}; font-size: 10px;")
         user = self.tracker.username or self.t("unknown_user")
-        self.status.setText(self.t("status", user=user, n=self.tracker.db.count()) if ok else self.t("no_log"))
+        self.status.setText(self.t("s_click") if self.click_through and not self.peeking else
+                            self.t("status", user=user, n=self.tracker.db.count()) if ok else self.t("no_log"))
 
     def refresh(self):
         self.refresh_status()
@@ -2214,6 +2302,8 @@ class Overlay(QWidget):
         self.cfg["opacity"] = self.slider.value() / 100
         save_config(self.cfg)
         self.hotkeys.unregister_all()
+        if getattr(self, "tray", None):
+            self.tray.hide()
         super().closeEvent(e)
         QApplication.instance().quit()
 

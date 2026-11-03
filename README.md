@@ -175,7 +175,7 @@ Your friend sends you their `stats.db`, you pick **⚙ → Import a friend's dat
 ### Shortcuts, click-through and auto-hide *(Windows)*
 
 - `Insert` shows or hides the overlay, even while you're in game.
-- `Home` toggles **click-through**: the overlay stays visible but your clicks go to the game behind it.
+- `Home` toggles **click-through**: the overlay stays visible but your clicks go to the game behind it. To click the overlay again, **hold Ctrl over it**, press `Home`, or use the **tray icon** next to the clock.
 - **⚙ → Hide when Minecraft isn't focused** hides the overlay as soon as you alt-tab.
 
 Both keys can be changed in `config.json` (`hotkeys`).
@@ -234,7 +234,7 @@ The overlay **doesn't touch the game**: no mod, no injection, no commands sent a
 <details>
 <summary><b>Click-through is on and I can't click the overlay anymore</b></summary>
 
-Press `Home` again (or the key set in `config.json`). On other systems than Windows, restart the overlay: click-through is never kept between launches.
+Hold **Ctrl** over the overlay: it becomes clickable again until your mouse leaves it. You can also press `Home`, or right-click the 🍒 **tray icon** next to the clock → *Click-through*. Click-through is never kept between launches.
 </details>
 
 <details>

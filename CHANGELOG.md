@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.2] - 2026-11-03
+
+### Added
+- Tray icon next to the clock (show / hide, click-through, quit), always reachable.
+- While click-through is on, **hold Ctrl over the overlay** to use it again until the mouse leaves it.
+- The header shows 👻 when click-through is on.
+
+### Fixed
+- You could get stuck in click-through mode when the shortcut didn't work.
+- Turning click-through on or off no longer makes the window flicker on Windows.
+
 ## [0.4.1] - 2026-11-03
 
 ### Added
