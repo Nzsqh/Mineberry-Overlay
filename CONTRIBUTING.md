@@ -1,22 +1,22 @@
-# 🤝 Contribuer
+# 🤝 Contributing
 
-Merci de vouloir aider !
+Thanks for wanting to help!
 
-## Signaler un bug
+## Reporting a bug
 
-Ouvre une issue avec :
-- ce que tu faisais,
-- ce qui s'est passé et ce que tu attendais,
-- ton launcher (vanilla, Lunar, Badlion, TLauncher…) et ta version de Windows,
-- si possible, les lignes concernées de `chat_capture.txt` (sans messages privés).
+Open an issue with:
+- what you were doing,
+- what happened and what you expected,
+- your launcher (vanilla, Lunar, Badlion, TLauncher…) and Windows version,
+- if possible, the relevant lines from `chat_capture.txt` (without private messages).
 
-## Proposer du code
+## Contributing code
 
-1. Fork le dépôt et crée une branche : `git checkout -b ma-fonctionnalite`
-2. Garde le programme en **un seul fichier** (`mineberry_overlay.py`) tant que c'est raisonnable : ça simplifie l'installation.
-3. Vérifie que ça tourne : `python mineberry_overlay.py --log un_log_de_test.log --replay`
-4. Ouvre une pull request en expliquant ce que ça change.
+1. Fork the repo and create a branch: `git checkout -b my-feature`
+2. Keep the program in **a single file** (`mineberry_overlay.py`) as long as it's reasonable: it keeps installation simple.
+3. Check that it runs: `python mineberry_overlay.py --log some_test.log --replay`
+4. Open a pull request explaining what it changes.
 
-## Règle d'or
+## Golden rule
 
-L'overlay **lit** le log et c'est tout. Pas d'injection dans le jeu, pas d'envoi automatique de commandes ou de messages : on ne veut faire bannir personne.
+The overlay **reads** the log and nothing else. No game injection, no automatic commands or messages: we don't want anyone getting banned.

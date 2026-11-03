@@ -1,14 +1,14 @@
 ---
 name: Calibration
-about: Partager des messages de chat MineBerry pour améliorer la détection
-title: "Calibration : "
+about: Share MineBerry chat messages to improve detection
+title: "Calibration: "
 labels: calibration
 ---
 
-**Moment de la partie** (arrivée, kill, final kill, lit, fin…) :
+**Moment in the game** (join, kill, final kill, bed, end…):
 
-**Lignes de `chat_capture.txt`** (sans messages privés) :
+**Lines from `chat_capture.txt`** (no private messages):
 
 ```
-colle les lignes ici
+paste the lines here
 ```

@@ -1,17 +1,17 @@
 ---
 name: Bug
-about: Quelque chose ne marche pas
-title: "Bug : "
+about: Something isn't working
+title: "Bug: "
 labels: bug
 ---
 
-**Ce que je faisais :**
+**What I was doing:**
 
-**Ce qui s'est passé / ce que j'attendais :**
+**What happened / what I expected:**
 
-**Launcher** (vanilla, Lunar, Badlion, TLauncher…) **et version de Windows :**
+**Launcher** (vanilla, Lunar, Badlion, TLauncher…) **and Windows version:**
 
-**Lignes de `chat_capture.txt` concernées** (facultatif, sans messages privés) :
+**Relevant lines from `chat_capture.txt`** (optional, no private messages):
 
 ```
 ```

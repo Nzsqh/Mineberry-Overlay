@@ -2,13 +2,13 @@
 """
 MineBerry BedWars Overlay
 -------------------------
-Lit le fichier latest.log de Minecraft, récupère les résultats de /stat,
-les garde dans une base locale (stats.db) et les affiche dans une petite
-fenêtre transparente toujours au-dessus du jeu.
+Reads Minecraft's latest.log, picks up /stat results, stores them in a
+local database (stats.db) and shows them in a small transparent window
+that stays on top of the game.
 
-Lancement :  python mineberry_overlay.py
-Options   :  --log CHEMIN    utiliser un fichier log précis
-             --replay        relire tout le log depuis le début (pour tester)
+Run:      python mineberry_overlay.py
+Options:  --log PATH    use a specific log file
+          --replay      re-read the whole log from the start (for testing)
 """
 import argparse
 import json
@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 # --------------------------------------------------------------------------
-# Dossiers et configuration
+# Paths and configuration
 # --------------------------------------------------------------------------
 APP_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 CONFIG_PATH = APP_DIR / "config.json"
@@ -36,22 +36,22 @@ DB_PATH = APP_DIR / "stats.db"
 CAPTURE_PATH = APP_DIR / "chat_capture.txt"
 
 NAME = r"[A-Za-z0-9_]{2,16}"
-RANK_PREFIX = r"(?:\[[^\]]{1,20}\]\s*)?"   # ex : "[VIP] Pseudo"
+RANK_PREFIX = r"(?:\[[^\]]{1,20}\]\s*)?"   # e.g. "[VIP] Name"
 
 DEFAULT_CONFIG = {
-    "log_path": "",            # vide = détection automatique
-    "username": "",            # vide = détecté via "Setting user:" dans le log
+    "log_path": "",            # empty = auto-detect
+    "username": "",            # empty = read from "Setting user:" in the log
     "opacity": 0.92,
     "window": {"x": 40, "y": 40, "w": 560, "h": 360},
-    "stale_days": 7,           # au-delà, les stats d'un joueur sont à rafraîchir
-    "capture_chat": True,      # écrit chaque ligne de chat dans chat_capture.txt
-    # Seuils de couleur sur le FKDR : [seuil, couleur]
+    "stale_days": 7,           # after this, a player's stats need refreshing
+    "capture_chat": True,      # writes every chat line to chat_capture.txt
+    # FKDR colour thresholds: [threshold, colour]
     "fkdr_colors": [
         [0.0, "#9aa0a6"], [0.5, "#e8eaed"], [1.0, "#fdd663"],
         [2.0, "#f6a04d"], [4.0, "#f28b82"], [8.0, "#c58af9"],
     ],
-    # ---- Messages du serveur (À CALIBRER avec un vrai latest.log) ----
-    # Chaque entrée est une liste de regex essayées dans l'ordre.
+    # ---- Server messages (TO CALIBRATE against a real latest.log) ----
+    # Each entry is a list of regexes tried in order (French variants included).
     "patterns": {
         "stat_header": [r"Statistics\s+BedWars\s*[-–—:»>]*\s*(?P<player>" + NAME + r")"],
         "join": [
@@ -104,8 +104,8 @@ def read_user_config():
         return {}
     try:
         return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-    except Exception as e:  # config cassée : on garde les valeurs par défaut
-        print("config.json illisible :", e)
+    except Exception as e:  # broken config: keep defaults
+        print("Could not read config.json:", e)
         return {}
 
 
@@ -113,8 +113,8 @@ def load_config():
     return deep_merge(DEFAULT_CONFIG, read_user_config())
 
 
-# Seules ces clés sont écrites automatiquement : les "patterns" ne vont dans
-# config.json que si tu les y ajoutes toi-même (pour surcharger les défauts).
+# Only these keys are written automatically: "patterns" only end up in
+# config.json if you add them yourself (to override the defaults).
 SAVED_KEYS = ("log_path", "username", "opacity", "window", "stale_days", "capture_chat")
 
 
@@ -124,11 +124,11 @@ def save_config(cfg):
     try:
         CONFIG_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     except Exception as e:
-        print("Impossible d'enregistrer config.json :", e)
+        print("Could not save config.json:", e)
 
 
 # --------------------------------------------------------------------------
-# Lecture du log
+# Log reading
 # --------------------------------------------------------------------------
 def candidate_logs():
     home = Path.home()
@@ -151,11 +151,11 @@ def find_log():
     found = candidate_logs()
     if not found:
         return None
-    return max(found, key=lambda p: p.stat().st_mtime)  # le plus récemment écrit
+    return max(found, key=lambda p: p.stat().st_mtime)  # most recently written
 
 
 class LogTailer:
-    """Suit un fichier comme `tail -f`, en gérant le redémarrage du jeu."""
+    """Follows a file like `tail -f`, handling game restarts."""
 
     def __init__(self, path, replay=False):
         self.path = Path(path) if path else None
@@ -177,7 +177,7 @@ class LogTailer:
             return []
         if self.pos is None:
             self.pos = 0 if self.replay else size
-        if size < self.pos:          # nouveau latest.log (jeu relancé)
+        if size < self.pos:          # new latest.log (game restarted)
             self.pos, self.buf = 0, b""
         if size == self.pos:
             return []
@@ -201,7 +201,7 @@ class LogTailer:
 
 
 # --------------------------------------------------------------------------
-# Base de données locale
+# Local database
 # --------------------------------------------------------------------------
 class StatsDB:
     def __init__(self, path):
@@ -262,7 +262,7 @@ class StatsDB:
 
 
 # --------------------------------------------------------------------------
-# Analyse du chat
+# Chat parsing
 # --------------------------------------------------------------------------
 def to_int(text):
     digits = re.sub(r"[^\d]", "", text or "")
@@ -284,15 +284,15 @@ def ratio(a, b):
 
 
 class Tracker:
-    """Reçoit les lignes du log et tient à jour : partie en cours, session, base."""
+    """Consumes log lines and keeps the current game, session and database up to date."""
 
     def __init__(self, cfg, db):
         self.cfg = cfg
         self.db = db
         self.username = cfg.get("username") or ""
         self.compile_patterns()
-        self.pending_stat = None        # (pseudo, {stats}, {rangs}, t)
-        self.game = {}                  # pseudo -> dict partie
+        self.pending_stat = None        # (name, {stats}, {ranks}, t)
+        self.game = {}                  # name -> per-game dict
         self.game_started = False
         self.game_ended = False
         self.last_event = 0.0
@@ -313,7 +313,7 @@ class Tracker:
                 try:
                     comp.append(re.compile(pat))
                 except re.error as e:
-                    print(f"Regex invalide dans patterns.{key} : {e}")
+                    print(f"Invalid regex in patterns.{key}: {e}")
             self.p[key] = comp
 
     def match(self, key, text):
@@ -323,7 +323,7 @@ class Tracker:
                 return m
         return None
 
-    # -- partie --------------------------------------------------------------
+    # -- game -----------------------------------------------------------------
     def reset_game(self):
         self.game = {}
         self.game_started = False
@@ -341,9 +341,9 @@ class Tracker:
     def is_me(self, name):
         return bool(self.username) and name.lower() == self.username.lower()
 
-    # -- ligne de log --------------------------------------------------------
+    # -- log line ----------------------------------------------------------
     def feed(self, line):
-        """Retourne True si quelque chose a changé."""
+        """Returns True if something changed."""
         m = SETUSER_RE.search(line)
         if m and not self.cfg.get("username"):
             self.username = m.group(1)
@@ -365,7 +365,7 @@ class Tracker:
     def handle_chat(self, text):
         now = time.time()
 
-        # 1) Bloc /stat
+        # 1) /stat block
         m = self.match("stat_header", text)
         if m:
             self.flush_stat()
@@ -382,7 +382,7 @@ class Tracker:
                 if len(self.pending_stat[1]) >= len(STAT_KEYS):
                     return self.flush_stat()
                 return False
-            changed = self.flush_stat()   # ligne hors bloc : on clôt le bloc
+            changed = self.flush_stat()   # line outside the block: close it
             return self.handle_game(text, now) or changed
         return self.handle_game(text, now)
 
@@ -391,7 +391,7 @@ class Tracker:
             return False
         name, stats, ranks, _ = self.pending_stat
         self.pending_stat = None
-        if len(stats) < 3:      # bloc trop incomplet, on ignore
+        if len(stats) < 3:      # block too incomplete, ignore it
             return False
         self.db.save_stats(name, stats, ranks)
         return True
@@ -469,7 +469,7 @@ class Tracker:
             return True
         return False
 
-    # -- données pour l'affichage ---------------------------------------------
+    # -- data for the UI ------------------------------------------------------
     def rows(self):
         out = []
         for p in self.game.values():
@@ -493,7 +493,7 @@ class Tracker:
 
 
 # --------------------------------------------------------------------------
-# Interface
+# User interface
 # --------------------------------------------------------------------------
 STYLE = """
 #card { background: rgba(14, 15, 20, 225); border: 1px solid rgba(255,255,255,30); border-radius: 12px; }
@@ -515,7 +515,7 @@ QSlider::groove:horizontal { height: 4px; background: rgba(255,255,255,30); bord
 QSlider::handle:horizontal { width: 10px; margin: -4px 0; border-radius: 5px; background: #e8eaed; }
 """
 
-COLUMNS = ["Joueur", "FKDR", "WLR", "KDR", "Finals", "Wins", "Games", "Partie"]
+COLUMNS = ["Player", "FKDR", "WLR", "KDR", "Finals", "Wins", "Games", "Game"]
 
 
 def fmt(v, digits=2):
@@ -525,7 +525,7 @@ def fmt(v, digits=2):
 
 
 def fmt_int(v):
-    return "?" if v is None else f"{v:,}".replace(",", " ")
+    return "?" if v is None else f"{v:,}"
 
 
 class Overlay(QWidget):
@@ -550,7 +550,7 @@ class Overlay(QWidget):
         lay.setContentsMargins(12, 8, 12, 8)
         lay.setSpacing(6)
 
-        # En-tête (sert de poignée pour déplacer la fenêtre)
+        # Header (also the handle to drag the window)
         head = QHBoxLayout()
         self.dot = QLabel("●")
         title = QLabel("MINEBERRY · BEDWARS", objectName="title")
@@ -559,17 +559,17 @@ class Overlay(QWidget):
         head.addWidget(title)
         head.addSpacing(6)
         head.addWidget(self.status, 1)
-        b_log = QPushButton("📂", objectName="icon", toolTip="Choisir le fichier latest.log")
+        b_log = QPushButton("📂", objectName="icon", toolTip="Choose the latest.log file")
         b_log.clicked.connect(self.choose_log)
-        self.b_compact = QPushButton("–", objectName="icon", toolTip="Réduire / agrandir")
+        self.b_compact = QPushButton("–", objectName="icon", toolTip="Collapse / expand")
         self.b_compact.clicked.connect(self.toggle_compact)
-        b_close = QPushButton("✕", objectName="icon", toolTip="Fermer")
+        b_close = QPushButton("✕", objectName="icon", toolTip="Close")
         b_close.clicked.connect(self.close)
         for b in (b_log, self.b_compact, b_close):
             head.addWidget(b)
         lay.addLayout(head)
 
-        # Tableau
+        # Table
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
         self.table.verticalHeader().setVisible(False)
@@ -584,11 +584,11 @@ class Overlay(QWidget):
             hh.setSectionResizeMode(i, QHeaderView.ResizeToContents)
         lay.addWidget(self.table, 1)
 
-        self.empty = QLabel("En attente d'une partie… Les joueurs apparaîtront ici.", objectName="muted")
+        self.empty = QLabel("Waiting for a game… Players will show up here.", objectName="muted")
         self.empty.setAlignment(Qt.AlignCenter)
         lay.addWidget(self.empty)
 
-        # Bas : session + file /stat + opacité
+        # Footer: session + /stat queue + opacity
         self.footer = QWidget()
         fl = QVBoxLayout(self.footer)
         fl.setContentsMargins(0, 0, 0, 0)
@@ -598,12 +598,12 @@ class Overlay(QWidget):
         row = QHBoxLayout()
         self.queue_lbl = QLabel("", objectName="muted")
         row.addWidget(self.queue_lbl, 1)
-        self.b_copy = QPushButton("Copier /stat", objectName="accent",
-                                  toolTip="Copie la prochaine commande /stat. Colle-la dans le chat au lobby (Ctrl+V).")
+        self.b_copy = QPushButton("Copy /stat", objectName="accent",
+                                  toolTip="Copies the next /stat command. Paste it in chat in the lobby (Ctrl+V).")
         self.b_copy.clicked.connect(self.copy_next)
         row.addWidget(self.b_copy)
         row.addSpacing(8)
-        self.slider = QSlider(Qt.Horizontal, toolTip="Opacité")
+        self.slider = QSlider(Qt.Horizontal, toolTip="Opacity")
         self.slider.setRange(30, 100)
         self.slider.setFixedWidth(70)
         self.slider.setValue(int(cfg.get("opacity", 0.92) * 100))
@@ -622,7 +622,7 @@ class Overlay(QWidget):
         self.timer.start(250)
         self.refresh()
 
-    # -- boucle ----------------------------------------------------------------
+    # -- loop ------------------------------------------------------------------
     def tick(self):
         changed = False
         for line in self.tailer.poll():
@@ -635,9 +635,9 @@ class Overlay(QWidget):
     def refresh_status(self):
         ok = self.tailer.path is not None and self.tailer.path.exists()
         self.dot.setStyleSheet(f"color: {'#81c995' if ok else '#f28b82'}; font-size: 10px;")
-        user = self.tracker.username or "pseudo inconnu"
-        self.status.setText(f"{user} · {self.tracker.db.count()} joueurs en base" if ok
-                            else "latest.log introuvable — clique sur 📂")
+        user = self.tracker.username or "unknown username"
+        self.status.setText(f"{user} · {self.tracker.db.count()} players in database" if ok
+                            else "latest.log not found — click 📂")
 
     def refresh(self):
         self.refresh_status()
@@ -645,7 +645,7 @@ class Overlay(QWidget):
         self.table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             color = QColor(self.fkdr_color(r["fkdr"]))
-            name = r["name"] + ("  (toi)" if r["me"] else "")
+            name = r["name"] + ("  (you)" if r["me"] else "")
             if r["final_dead"]:
                 name = "✝ " + name
             elif r["left"]:
@@ -676,15 +676,15 @@ class Overlay(QWidget):
         fk = ratio(s["finals"], s["final_deaths"])
         mins = int((time.time() - s["start"]) / 60)
         self.session_lbl.setText(
-            f'Session ({mins} min) : {s["kills"]} kills · {s["finals"]} finals · FKDR {fmt(fk)} · '
-            f'{s["beds"]} lits · {s["wins"]}/{s["games"]} wins'
+            f'Session ({mins} min): {s["kills"]} kills · {s["finals"]} finals · FKDR {fmt(fk)} · '
+            f'{s["beds"]} beds · {s["wins"]}/{s["games"]} wins'
         )
         self.queue = self.tracker.lookup_queue()
         n = len(self.queue)
-        self.queue_lbl.setText(f"{n} joueur{'s' if n > 1 else ''} à chercher au lobby" if n
-                               else "Tous les joueurs croisés sont à jour ✓")
+        self.queue_lbl.setText(f"{n} player{'s' if n > 1 else ''} to look up in the lobby" if n
+                               else "Every player you met is up to date ✓")
         self.b_copy.setEnabled(bool(n))
-        self.b_copy.setText(f"Copier /stat {self.queue[0]}" if n else "Copier /stat")
+        self.b_copy.setText(f"Copy /stat {self.queue[0]}" if n else "Copy /stat")
 
     def fkdr_color(self, v):
         col = "#9aa0a6"
@@ -701,16 +701,16 @@ class Overlay(QWidget):
             return
         name = self.queue[0]
         QGuiApplication.clipboard().setText(f"/stat {name}")
-        # on le fait passer en fin de file en attendant que le résultat arrive
+        # move it to the back of the queue until the result arrives
         self.tracker.db.con.execute("UPDATE players SET last_seen = last_seen - 1e7 WHERE name = ?", (name,))
         self.tracker.db.con.commit()
         self.refresh()
-        self.b_copy.setText("Copié ✓ (Ctrl+V dans le chat)")
+        self.b_copy.setText("Copied ✓ (Ctrl+V in chat)")
         QTimer.singleShot(1200, self.refresh)
 
     def choose_log(self):
         start = str(self.tailer.path.parent) if self.tailer.path else str(Path.home())
-        path, _ = QFileDialog.getOpenFileName(self, "Choisir latest.log", start, "Log (*.log);;Tous (*)")
+        path, _ = QFileDialog.getOpenFileName(self, "Choose latest.log", start, "Log (*.log);;All files (*)")
         if path:
             self.tailer.set_path(path)
             self.cfg["log_path"] = path
@@ -728,7 +728,7 @@ class Overlay(QWidget):
             self.resize(self.width(), getattr(self, "_full_h", 360))
         self.refresh()
 
-    # -- déplacement -------------------------------------------------------------
+    # -- dragging ---------------------------------------------------------------
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
             self.drag_pos = e.globalPosition().toPoint() - self.frameGeometry().topLeft()
@@ -752,8 +752,8 @@ class Overlay(QWidget):
 # --------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description="MineBerry BedWars Overlay")
-    ap.add_argument("--log", help="chemin du latest.log")
-    ap.add_argument("--replay", action="store_true", help="relire tout le log depuis le début")
+    ap.add_argument("--log", help="path to latest.log")
+    ap.add_argument("--replay", action="store_true", help="re-read the whole log from the start")
     args = ap.parse_args()
 
     cfg = load_config()

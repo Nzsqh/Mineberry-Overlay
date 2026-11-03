@@ -2,150 +2,150 @@
 
 # 🍒 MineBerry BedWars Overlay
 
-**Les stats BedWars de tes adversaires, par-dessus ton jeu, sur [MineBerry](https://mineberry.org).**
+**Your opponents' BedWars stats, right on top of your game, on [MineBerry](https://mineberry.org).**
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![PySide6](https://img.shields.io/badge/UI-PySide6-41CD52?logo=qt&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white)
-![Licence](https://img.shields.io/badge/licence-MIT-c2185b)
-![Statut](https://img.shields.io/badge/statut-bêta-f6a04d)
+![License](https://img.shields.io/badge/license-MIT-c2185b)
+![Status](https://img.shields.io/badge/status-beta-f6a04d)
 
-<img src="assets/apercu.png" alt="Aperçu de l'overlay" width="560">
+<img src="assets/preview.png" alt="Overlay preview" width="560">
 
 </div>
 
 ---
 
-## ✨ Pourquoi ?
+## ✨ Why?
 
-Sur Hypixel, les overlays de stats sont partout grâce à l'API officielle.
-**MineBerry n'a pas d'API publique**, et la commande `/stat` ne marche qu'au lobby.
+On Hypixel, stats overlays are everywhere thanks to the official API.
+**MineBerry has no public API**, and the `/stat` command only works in the lobby.
 
-Cet overlay contourne le problème proprement : il **lit uniquement ton fichier de log**, retient chaque joueur que tu croises et construit **ta propre base de stats**. Plus tu joues, plus elle est complète.
+This overlay works around that cleanly: it **only reads your log file**, remembers every player you run into and builds **your own stats database**. The more you play, the more complete it gets.
 
-## 🚀 Fonctionnalités
+## 🚀 Features
 
 | | |
 |---|---|
-| 🎯 **Tableau de partie** | Tous les joueurs de ta game, triés par niveau de menace |
-| 📊 **Ratios calculés** | FKDR, WLR, KDR, finals, wins, games |
-| 🌈 **Code couleur** | Du gris (débutant) au violet (tryhard), selon le FKDR |
-| ⚔️ **Suivi en direct** | Kills, final kills et lits cassés pendant la partie, joueurs éliminés barrés |
-| 🗂️ **Base locale** | Chaque `/stat` lu est sauvegardé dans `stats.db`, partageable entre potes |
-| 📋 **File de `/stat`** | Un bouton copie la prochaine commande à taper au lobby |
-| 📈 **Stats de session** | Tes kills, finals, FKDR, lits et victoires depuis le lancement |
-| 🪟 **Overlay discret** | Transparent, toujours au-dessus, déplaçable, redimensionnable, mode compact |
-| 🔍 **Détection auto du log** | Minecraft, TLauncher, Lunar Client, Badlion |
+| 🎯 **Game table** | Every player in your game, sorted by threat level |
+| 📊 **Computed ratios** | FKDR, WLR, KDR, finals, wins, games |
+| 🌈 **Colour coding** | From grey (beginner) to purple (sweat), based on FKDR |
+| ⚔️ **Live tracking** | Kills, final kills and beds broken during the game, eliminated players struck through |
+| 🗂️ **Local database** | Every `/stat` result is saved to `stats.db`, shareable with friends |
+| 📋 **`/stat` queue** | One button copies the next command to type in the lobby |
+| 📈 **Session stats** | Your kills, finals, FKDR, beds and wins since launch |
+| 🪟 **Unobtrusive overlay** | Transparent, always on top, draggable, resizable, compact mode |
+| 🔍 **Log auto-detection** | Minecraft, TLauncher, Lunar Client, Badlion |
 
 ## 📦 Installation
 
-### Option 1 : l'exécutable (le plus simple)
+### Option 1: the executable (easiest)
 
-Télécharge `MineBerryOverlay.exe` dans l'onglet **[Releases](../../releases)** et lance-le. C'est tout.
+Download `MineBerryOverlay.exe` from the **[Releases](../../releases)** tab and run it. That's it.
 
-### Option 2 : depuis le code
+### Option 2: from source
 
-1. Installe [Python 3.10+](https://www.python.org/downloads/) en cochant **« Add python.exe to PATH »**.
-2. Télécharge le projet (**Code → Download ZIP**) et dézippe-le.
-3. Double-clique sur **`Lancer.bat`**.
+1. Install [Python 3.10+](https://www.python.org/downloads/) and tick **"Add python.exe to PATH"**.
+2. Download the project (**Code → Download ZIP**) and unzip it.
+3. Double-click **`Start.bat`**.
 
 <details>
-<summary>En ligne de commande</summary>
+<summary>From the command line</summary>
 
 ```bash
-git clone https://github.com/Nzsqh/mineberry-overlay.git
-cd mineberry-overlay
+git clone https://github.com/Nzsqh/Mineberry-Overlay.git
+cd Mineberry-Overlay
 pip install -r requirements.txt
 python mineberry_overlay.py
 ```
 
-Options : `--log CHEMIN` pour forcer un fichier log, `--replay` pour relire tout le log depuis le début (pratique pour tester).
+Options: `--log PATH` to force a log file, `--replay` to re-read the whole log from the start (handy for testing).
 </details>
 
-## 🎮 Utilisation
+## 🎮 Usage
 
 > [!IMPORTANT]
-> Mets Minecraft en **fenêtré** ou **plein écran fenêtré**. En plein écran exclusif, rien ne peut s'afficher par-dessus le jeu.
+> Run Minecraft in **windowed** or **borderless fullscreen** mode. Nothing can be drawn over the game in exclusive fullscreen.
 
 ```
- En partie                          Au lobby
- ─────────                          ────────
- L'overlay note chaque joueur  ───►  « Copier /stat Pseudo »
- qui rejoint ou se fait tuer         T → Ctrl+V → Entrée
+ In game                            In the lobby
+ ───────                            ────────────
+ The overlay records every    ───►  "Copy /stat Name"
+ player who joins or dies            T → Ctrl+V → Enter
                                             │
- Partie suivante : stats        ◄───  Résultat lu dans le log
- affichées instantanément             et enregistré dans stats.db
+ Next game: stats shown         ◄───  Result read from the log
+ instantly                            and saved to stats.db
 ```
 
-| Contrôle | Action |
+| Control | Action |
 |---|---|
-| Clic-glisser | Déplacer l'overlay |
-| Coin bas-droite | Redimensionner |
-| `–` / `+` | Mode compact |
-| 📂 | Choisir le `latest.log` à la main |
-| Curseur | Opacité |
-| ● vert / rouge | Log trouvé / introuvable |
+| Click and drag | Move the overlay |
+| Bottom-right corner | Resize |
+| `–` / `+` | Compact mode |
+| 📂 | Pick `latest.log` manually |
+| Slider | Opacity |
+| ● green / red | Log found / not found |
 
-### Lire le tableau
+### Reading the table
 
-- **Couleur du pseudo et du FKDR** : ![](https://img.shields.io/badge/<0.5-9aa0a6) ![](https://img.shields.io/badge/<1-e8eaed) ![](https://img.shields.io/badge/<2-fdd663) ![](https://img.shields.io/badge/<4-f6a04d) ![](https://img.shields.io/badge/<8-f28b82) ![](https://img.shields.io/badge/8+-c58af9)
-- **`?`** : joueur pas encore dans ta base, fais-lui un `/stat` au lobby.
-- **~~✝ Pseudo~~** : éliminé (final kill).
-- **Partie** : kills `k`, finals `f` et lits 🛏 dans la game en cours.
+- **Name and FKDR colour**: ![](https://img.shields.io/badge/<0.5-9aa0a6) ![](https://img.shields.io/badge/<1-e8eaed) ![](https://img.shields.io/badge/<2-fdd663) ![](https://img.shields.io/badge/<4-f6a04d) ![](https://img.shields.io/badge/<8-f28b82) ![](https://img.shields.io/badge/8+-c58af9)
+- **`?`**: player not in your database yet, `/stat` them in the lobby.
+- **~~✝ Name~~**: eliminated (final kill).
+- **Game**: kills `k`, finals `f` and beds 🛏 in the current game.
 
 ## ⚙️ Configuration
 
-Tout se règle dans `config.json`, créé au premier lancement. Détails dans **[docs/configuration.md](docs/configuration.md)**.
+Everything lives in `config.json`, created on first launch. Details in **[docs/configuration.md](docs/configuration.md)**.
 
-## 🧪 Statut et calibration
+## 🧪 Status and calibration
 
-| Élément | État |
+| Part | State |
 |---|---|
-| Lecture de `/stat` | ✅ Calé sur le vrai format du serveur |
-| Base de stats, overlay, session | ✅ Fonctionnel |
-| Messages de partie (arrivées, kills, lits) | 🟡 Formats supposés, à confirmer |
+| Reading `/stat` | ✅ Matches the real server format |
+| Stats database, overlay, session | ✅ Working |
+| In-game messages (joins, kills, beds) | 🟡 Assumed formats, to be confirmed |
 
-Les messages de partie de MineBerry ne sont pas encore tous connus. L'overlay enregistre le chat dans `chat_capture.txt` pour pouvoir les calibrer : **[docs/calibration.md](docs/calibration.md)** explique comment aider.
+MineBerry's in-game messages aren't all known yet. The overlay saves chat to `chat_capture.txt` so they can be calibrated: **[docs/calibration.md](docs/calibration.md)** explains how to help.
 
-## 🗺️ Feuille de route
+## 🗺️ Roadmap
 
-- [ ] Calibrer les messages de partie sur de vrais logs
-- [ ] Détection des équipes et des couleurs
-- [ ] Fusion de bases `stats.db` entre amis
-- [ ] Raccourci clavier global pour afficher / masquer
-- [ ] Liste noire / liste blanche de joueurs avec notes
-- [ ] Interface en anglais
+- [ ] Calibrate in-game messages against real logs
+- [ ] Team and colour detection
+- [ ] Merge `stats.db` databases between friends
+- [ ] Global hotkey to show / hide
+- [ ] Player blacklist / whitelist with notes
+- [ ] French translation of the interface
 
 ## ❓ FAQ
 
 <details>
-<summary><b>Est-ce que je risque un ban ?</b></summary>
+<summary><b>Can I get banned for this?</b></summary>
 
-L'overlay **ne touche pas au jeu** : pas de mod, pas d'injection, pas de commande envoyée automatiquement. Il lit seulement un fichier texte que Minecraft écrit lui-même. Cela dit, chaque serveur a ses règles : en cas de doute, demande au staff sur le [Discord MineBerry](https://discord.gg/38BpaBT).
+The overlay **doesn't touch the game**: no mod, no injection, no commands sent automatically. It only reads a text file that Minecraft writes itself. That said, every server has its own rules: if in doubt, ask the staff on the [MineBerry Discord](https://discord.gg/38BpaBT).
 </details>
 
 <details>
-<summary><b>Pourquoi les stats ne s'affichent pas en salle d'attente ?</b></summary>
+<summary><b>Why aren't stats fetched in the waiting room?</b></summary>
 
-`/stat` ne fonctionne qu'au lobby. L'overlay affiche donc ce qu'il connaît déjà de chaque joueur. Pense à faire tes `/stat` entre deux games pour remplir ta base.
+`/stat` only works in the lobby. The overlay shows what it already knows about each player, so run your `/stat` lookups between games to fill your database.
 </details>
 
 <details>
-<summary><b>Le point est rouge / le log est introuvable</b></summary>
+<summary><b>The dot is red / the log isn't found</b></summary>
 
-Clique sur 📂 et sélectionne le `latest.log` de ton launcher, dans le dossier `logs` de ton instance Minecraft. Le chemin est mémorisé.
+Click 📂 and select your launcher's `latest.log`, in the `logs` folder of your Minecraft instance. The path is remembered.
 </details>
 
 <details>
-<summary><b>Comment partager ma base avec des potes ?</b></summary>
+<summary><b>How do I share my database with friends?</b></summary>
 
-Envoie-leur ton fichier `stats.db`. Une fusion automatique est prévue dans la feuille de route.
+Send them your `stats.db` file. Automatic merging is on the roadmap.
 </details>
 
-## 🤝 Contribuer
+## 🤝 Contributing
 
-Les issues et pull requests sont les bienvenues. Le plus utile en ce moment : partager des extraits de `chat_capture.txt` pour la calibration (voir [docs/calibration.md](docs/calibration.md)). Les règles sont dans [CONTRIBUTING.md](CONTRIBUTING.md).
+Issues and pull requests are welcome. The most useful thing right now: sharing `chat_capture.txt` excerpts for calibration (see [docs/calibration.md](docs/calibration.md)). Guidelines are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## 📄 Licence
+## 📄 License
 
-[MIT](LICENSE). Projet de fan, **non affilié à MineBerry** ni à Mojang / Microsoft.
+[MIT](LICENSE). Fan project, **not affiliated with MineBerry**, Mojang or Microsoft.

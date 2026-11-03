@@ -1,19 +1,19 @@
 # ⚙️ Configuration
 
-`config.json` est créé à côté du programme au premier lancement. Tu peux le modifier avec n'importe quel éditeur de texte, **overlay fermé** (il réécrit ses réglages en se fermant).
+`config.json` is created next to the program on first launch. You can edit it with any text editor, **with the overlay closed** (it rewrites its settings when it exits).
 
-## Réglages généraux
+## General settings
 
-| Clé | Par défaut | Rôle |
+| Key | Default | Purpose |
 |---|---|---|
-| `log_path` | `""` | Chemin du `latest.log`. Vide = détection automatique. |
-| `username` | `""` | Ton pseudo. Vide = lu dans le log (`Setting user: …`). |
-| `opacity` | `0.92` | Opacité de la fenêtre (0.3 à 1). |
-| `window` | `{x, y, w, h}` | Position et taille, mémorisées à la fermeture. |
-| `stale_days` | `7` | Au-delà de ce nombre de jours, un joueur revient dans la file de `/stat`. |
-| `capture_chat` | `true` | Copie le chat dans `chat_capture.txt` (utile pour la calibration). |
+| `log_path` | `""` | Path to `latest.log`. Empty = auto-detect. |
+| `username` | `""` | Your username. Empty = read from the log (`Setting user: …`). |
+| `opacity` | `0.92` | Window opacity (0.3 to 1). |
+| `window` | `{x, y, w, h}` | Position and size, remembered on close. |
+| `stale_days` | `7` | After this many days, a player goes back into the `/stat` queue. |
+| `capture_chat` | `true` | Copies chat to `chat_capture.txt` (useful for calibration). |
 
-## Couleurs
+## Colours
 
 ```json
 "fkdr_colors": [
@@ -26,42 +26,42 @@
 ]
 ```
 
-Chaque paire = `[seuil de FKDR, couleur]`. La dernière couleur dont le seuil est atteint gagne.
+Each pair is `[FKDR threshold, colour]`. The last colour whose threshold is reached wins.
 
-## Messages du serveur (`patterns`)
+## Server messages (`patterns`)
 
-Les règles qui reconnaissent les messages du chat sont des [expressions régulières](https://regex101.com/) (Python). Elles ne sont **pas** écrites dans `config.json` par défaut : ajoute uniquement celles que tu veux remplacer, le reste garde les valeurs intégrées.
+The rules that recognise chat messages are Python [regular expressions](https://regex101.com/). They are **not** written to `config.json` by default: only add the ones you want to replace, and everything else keeps the built-in values.
 
-| Clé | Groupes nommés attendus | Exemple de message |
+| Key | Expected named groups | Example message |
 |---|---|---|
 | `stat_header` | `player` | `Statistics BedWars - yoelMC` |
-| `join` | `player`, optionnel `count`, `max` | `yoelMC has joined (3/8)!` |
+| `join` | `player`, optional `count`, `max` | `yoelMC has joined (3/8)!` |
 | `quit` | `player` | `yoelMC has quit!` |
 | `game_start` | — | `The game has started!` |
-| `kill` | `victim`, optionnel `killer` | `A was killed by B.` |
-| `final_marker` | — | `FINAL KILL!` (cherché dans la ligne du kill) |
+| `kill` | `victim`, optional `killer` | `A was killed by B.` |
+| `final_marker` | — | `FINAL KILL!` (searched for in the kill line) |
 | `bed` | `player` | `BED DESTRUCTION > Red Bed was destroyed by B!` |
 | `game_end` | — | `Victory!` |
-| `win` | — | message qui n'apparaît que si **tu** gagnes |
+| `win` | — | a message that only shows up when **you** win |
 
-Exemple pour remplacer seulement la règle d'arrivée :
+Example that only replaces the join rule:
 
 ```json
 {
   "patterns": {
-    "join": ["^(?P<player>[A-Za-z0-9_]{2,16}) a rejoint la partie \\((?P<count>\\d+)/(?P<max>\\d+)\\)"]
+    "join": ["^(?P<player>[A-Za-z0-9_]{2,16}) joined the game \\((?P<count>\\d+)/(?P<max>\\d+)\\)"]
   }
 }
 ```
 
 > [!TIP]
-> Dans un fichier JSON, chaque `\` d'une regex s'écrit `\\`.
+> In a JSON file, every `\` in a regex must be written as `\\`.
 
-Les codes couleur Minecraft (`§a`, `§l`…) sont retirés avant l'analyse : pas besoin de les prévoir.
+Minecraft colour codes (`§a`, `§l`…) are stripped before parsing, so you don't need to account for them.
 
-## Fichiers créés
+## Generated files
 
-| Fichier | Contenu |
+| File | Contents |
 |---|---|
-| `stats.db` | Base SQLite des joueurs (stats, rangs au classement, date de mise à jour, nombre de rencontres) |
-| `chat_capture.txt` | Chat horodaté, sans codes couleur |
+| `stats.db` | SQLite database of players (stats, leaderboard ranks, last update, times encountered) |
+| `chat_capture.txt` | Timestamped chat, without colour codes |

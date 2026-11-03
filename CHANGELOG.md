@@ -2,16 +2,16 @@
 
 ## [0.1.0] - 2026-11-03
 
-Première version.
+First release.
 
-### Ajouté
-- Overlay transparent, toujours au-dessus, déplaçable, redimensionnable, mode compact, opacité réglable.
-- Détection automatique du `latest.log` (Minecraft, TLauncher, Lunar Client, Badlion).
-- Lecture des résultats de `/stat` (kills, deaths, finals, final deaths, games, wins, lits, temps de jeu, rangs).
-- Base locale SQLite `stats.db`.
-- Calcul du FKDR, WLR et KDR, avec code couleur.
-- File de `/stat` à faire au lobby, avec copie dans le presse-papiers.
-- Suivi de partie (kills, final kills, lits) et stats de session.
-- Capture du chat dans `chat_capture.txt` pour la calibration.
-- Règles de messages configurables dans `config.json`.
-- Build automatique de l'`.exe` Windows via GitHub Actions.
+### Added
+- Transparent, always-on-top overlay: draggable, resizable, compact mode, adjustable opacity.
+- `latest.log` auto-detection (Minecraft, TLauncher, Lunar Client, Badlion).
+- `/stat` result parsing (kills, deaths, finals, final deaths, games, wins, beds, time played, ranks).
+- Local SQLite database `stats.db`.
+- FKDR, WLR and KDR with colour coding.
+- Lobby `/stat` queue with copy to clipboard.
+- In-game tracking (kills, final kills, beds) and session stats.
+- Chat capture to `chat_capture.txt` for calibration.
+- Configurable message rules in `config.json`.
+- Automatic Windows `.exe` build with GitHub Actions.

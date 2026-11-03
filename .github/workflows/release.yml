@@ -1,6 +1,6 @@
-# Construit MineBerryOverlay.exe et le publie dans les Releases
-# quand une release est publiée sur GitHub, ou à chaque tag de version
-# (ex : git tag v0.1.0 && git push --tags)
+# Builds MineBerryOverlay.exe and attaches it to the release
+# when a release is published on GitHub, or on every version tag
+# (e.g. git tag v0.1.0 && git push --tags)
 name: Build Windows
 
 on:
@@ -27,10 +27,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Installer les dépendances
+      - name: Install dependencies
         run: pip install -r requirements.txt pyinstaller
 
-      - name: Construire l'exécutable
+      - name: Build the executable
         run: pyinstaller --noconsole --onefile --name MineBerryOverlay mineberry_overlay.py
 
       - uses: actions/upload-artifact@v4
@@ -38,7 +38,7 @@ jobs:
           name: MineBerryOverlay
           path: dist/MineBerryOverlay.exe
 
-      - name: Publier la release
+      - name: Publish to the release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
