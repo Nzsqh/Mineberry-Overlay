@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.0] - 2026-11-03
+
+Calibrated on a real MineBerry session (Lunar Client 1.8.9).
+
+### Fixed
+- Kills, joins and leaves were missed: MineBerry starts every game message with `BedWars ➥` (written `BedWars ?` in some logs) and a rank like `[Player]`.
+- Joins without parentheses (`has joined 11/16`) or without a count are recognised.
+
+### Added
+- Game start (`Only the strongest team will win!`) and end (`Game will reset in…`, `The … team won!`) messages.
+- Player lists (`Name1, Name2, …`, e.g. from `/list`) add every name to your `/stat` queue and the community's.
+- Session finals, final deaths and wins come from the difference between your first and latest `/stat` of the session (MineBerry doesn't show final kills or your team in the chat), marked 📊.
+
 ## [0.5.2] - 2026-11-03
 
 ### Fixed

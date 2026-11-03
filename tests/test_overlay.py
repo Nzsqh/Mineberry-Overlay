@@ -438,3 +438,41 @@ def test_bed_line_is_not_a_kill(cfg, db):
     tr.handle_chat("BED DESTRUCTION > Green Bed was destroyed by Sweaty_God!")
     assert tr.game["sweaty_god"]["beds"] == 1 and tr.game["sweaty_god"]["kills"] == 0
     assert "bed" not in tr.game and "green" not in tr.game
+
+
+# -- the real MineBerry format (anonymised excerpt of a Lunar Client 1.8.9 log) -----------
+MB = Path(__file__).with_name("mineberry.log")
+
+
+def test_mineberry_game(cfg, db):
+    tr = replay(cfg, db, MB)
+    assert tr.username == "xNzsqh_" and tr.session["games"] == 1
+    assert tr.session["kills"] == 2 and tr.session["beds"] == 1 and tr.session["deaths"] == 1
+    assert db.get("Rich_Guy")["their_kills"] == 1 and db.get("Player_One")["my_kills"] == 1
+    assert {"player_one", "rich_guy", "late_joiner"} <= set(tr.game) and "leaver_x" not in tr.game
+    assert tr.game["late_joiner"]["dead"] and tr.game_ended
+
+
+def test_mineberry_player_list_and_session_from_stat(cfg, db):
+    tr = replay(cfg, db, MB)
+    assert {"Lobby_A", "Lobby_B", "Lobby_C"} <= tr.seen_outbox and tr.listed == [4]
+    assert db.get("Lobby_B")["seen_count"] == 1
+    s = tr.session_view()   # finals and wins come from the two /stat
+    assert s["from_stat"] and s["finals"] == 2 and s["wins"] == 1 and s["kills"] == 2
+
+
+@pytest.mark.parametrize("line, player, count", [
+    ("BedWars ? [Player] ZonG_1 has joined 11/16", "ZonG_1", "11"),
+    ("BedWars ➥ [DIAMOND] Streyll has joined 15/16", "Streyll", "15"),
+    ("BedWars ? TaufanSolar has joined", "TaufanSolar", None),
+    ("Steve has joined (3/8)!", "Steve", "3"),
+])
+def test_mineberry_joins(cfg, db, line, player, count):
+    m = mo.Tracker(cfg, db).match("join", line)
+    assert m.group("player") == player and m.group("count") == count
+
+
+def test_mineberry_chat_is_not_a_player_list(cfg, db):
+    tr = mo.Tracker(cfg, db)
+    assert tr.match("player_list", "hello, how are you") is None
+    assert tr.match("player_list", "Alex_1, Steve_2") is not None

@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QSizeGrip, QSlider, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-__version__ = "0.5.2"
+__version__ = "0.6.0"
 GITHUB_REPO = "Nzsqh/Mineberry-Overlay"
 IS_WINDOWS = sys.platform.startswith("win")
 
@@ -54,7 +54,11 @@ SCREENSHOT_DIR = APP_DIR / "screenshots"
 NAME = r"[A-Za-z0-9_]{2,16}"
 RANK_PREFIX = r"(?:\[[^\]]{1,20}\]\s*)?"   # e.g. "[VIP] Name"
 # Start of a kill line: optional symbols / team tag, then the victim (never the word "Bed")
-KILL_START = r"^[^A-Za-z0-9_\[]*" + RANK_PREFIX + r"(?!(?i:bed)\b)(?P<victim>" + NAME + r")\s+"
+# Start of a game message: optional symbols, then MineBerry's "BedWars ➥ " prefix
+# (the arrow is often written "?" in the log), then an optional rank like "[Player]"
+MSG_START = r"^[^A-Za-z0-9_\[]*(?:(?:BedWars|SkyWars)\s*[^\sA-Za-z0-9_\[]*\s+)?" + RANK_PREFIX
+# Start of a kill line: the victim (never the word "Bed")
+KILL_START = MSG_START + r"(?!(?i:bed)\b)(?P<victim>" + NAME + r")\s+"
 
 DEFAULT_CONFIG = {
     "log_path": "",            # empty = auto-detect
@@ -90,13 +94,18 @@ DEFAULT_CONFIG = {
     # Each entry is a list of regexes tried in order (EN / FR / RU variants).
     "patterns": {
         "stat_header": [r"(?i)Statisti(?:cs|ques|ка)\s+BedWars\W*(?P<player>" + NAME + r")\b"],
+        # "BedWars ➥ [Player] Name has joined 11/16" (MineBerry), "Name has joined (3/8)!"…
         "join": [
-            r"^" + RANK_PREFIX + r"(?P<player>" + NAME + r")\s+(?:has joined|joined|a rejoint|присоединил(?:ся|ась)).*?\((?P<count>\d+)\s*/\s*(?P<max>\d+)\)",
+            MSG_START + r"(?P<player>" + NAME + r")\s+(?:has joined|joined|a rejoint|присоединил(?:ся|ась))\b"
+            r"(?:\D{0,12}?(?P<count>\d+)\s*/\s*(?P<max>\d+))?",
         ],
         "quit": [
-            r"^" + RANK_PREFIX + r"(?P<player>" + NAME + r")\s+(?:has quit|left|a quitté|вышел|вышла|покинул)",
+            MSG_START + r"(?P<player>" + NAME + r")\s+(?:has quit|has left|left|a quitté|вышел|вышла|покинул)\b",
         ],
-        "game_start": [r"(?i)^the game has started", r"(?i)la partie a commencé", r"(?i)игра началась"],
+        "game_start": [r"(?i)only the strongest team will win", r"(?i)^the game has started",
+                       r"(?i)la partie a commencé", r"(?i)игра началась"],
+        # a comma-separated list of usernames (e.g. the result of /list or /who)
+        "player_list": [r"^\s*(?:" + NAME + r",\s+)+" + NAME + r"\s*$"],
         "kill": [
             # "<victim> was <anything> by <killer>": killed, shot, knocked into the void, thrown off…
             KILL_START + r"(?:was|got|has been)\s+[^:]{0,60}?\bby\s+\W*" + RANK_PREFIX + r"(?P<killer>" + NAME + r")\b",
@@ -107,7 +116,8 @@ DEFAULT_CONFIG = {
         ],
         "final_marker": [r"(?i)FINAL KILL", r"(?i)ФИНАЛЬНОЕ УБИЙСТВО"],
         "bed": [r"(?i)BED DESTRUCTION.*?\bby\s+(?P<player>" + NAME + r")", r"(?i)bed .*?(?:destroyed|broken) by\s+(?P<player>" + NAME + r")"],
-        "game_end": [r"(?i)^\s*(?:winner|victory|game over|vous avez gagné|victoire|победа)"],
+        "game_end": [r"(?i)^\s*(?:winner|victory|game over|vous avez gagné|victoire|победа)",
+                     r"(?i)game will reset in", r"(?i)\bteam won!"],
         "win": [r"(?i)^\s*(?:victory|you won|vous avez gagné|victoire|победа|вы победили)"],
     },
 }
@@ -544,6 +554,9 @@ class Tracker:
         self.community = {}             # name (lower) -> data from the community trust server
         self.saved = []                 # names whose /stat was just saved (for a notification)
         self.seen_outbox = set()        # players met in games, to send to the community server
+        self.listed = []                # sizes of player lists read (for a notification)
+        self.session_base = None        # your first /stat of the session
+        self.session_last = None        # your latest /stat
         self.wanted = []                # players the community is looking for
         self.in_chat = False            # the previous log line was a chat message
         self.lines_read = 0
@@ -724,9 +737,22 @@ class Tracker:
             return False
         self.db.save_stats(name, stats, ranks)
         self.saved.append(name)
+        if self.is_me(name):            # your own /stat: first one = start of session, then the latest
+            if self.session_base is None:
+                self.session_base = dict(stats)
+            self.session_last = dict(stats)
         return True
 
     def handle_game(self, text, raw, now):
+        if self.match("player_list", text):
+            names = [n.strip() for n in text.split(",")]
+            for name in names:          # every listed player goes to your /stat queue (and the community's)
+                self.db.mark_seen(name)
+                if not self.is_me(name):
+                    self.seen_outbox.add(name)
+            self.listed.append(len(names))
+            return True
+
         m = self.match("join", text)
         if m:
             name = m.group("player")
@@ -802,6 +828,18 @@ class Tracker:
             self.last_event = now
             return True
         return False
+
+    def session_view(self):
+        """Session numbers. Finals, final deaths and wins can't be seen in MineBerry's chat:
+        they come from the difference between your first and latest /stat of the session."""
+        s = dict(self.session)
+        if self.session_base and self.session_last:
+            delta = {k: self.session_last.get(k, 0) - self.session_base.get(k, 0) for k in STAT_KEYS}
+            for k in ("finals", "final_deaths", "wins"):
+                s[k] = max(s[k], delta[k])
+            s["games"] = max(s["games"], delta["games"])
+            s["from_stat"] = True
+        return s
 
     # -- data for the UI -----------
     def rows(self):
@@ -906,6 +944,7 @@ TEXTS = {
         "c_you_on": "You → them: {k} kills, {f} finals", "c_them_on": "Them → you: {k} kills, {f} finals",
         "c_note": "Note", "c_note_ph": "e.g. rushes mid, great bridger, teams with…",
         "c_save": "Save", "c_close": "Close",
+        "t_listed": "👥 {n} players added to your /stat queue",
         "m_chatlog": "Open the folder with chat_capture.txt",
         "m_game_click": "Let clicks through while I play (hold Ctrl to use the overlay)",
         "t_in_game": "🎮 In game, your clicks go through the overlay. Hold Ctrl over it to use it.",
@@ -983,6 +1022,7 @@ TEXTS = {
         "c_you_on": "Toi → lui : {k} kills, {f} finals", "c_them_on": "Lui → toi : {k} kills, {f} finals",
         "c_note": "Note", "c_note_ph": "ex : rush mid, bon bridger, team avec…",
         "c_save": "Enregistrer", "c_close": "Fermer",
+        "t_listed": "👥 {n} joueurs ajoutés à ta file /stat",
         "m_chatlog": "Ouvrir le dossier de chat_capture.txt",
         "m_game_click": "Laisser passer les clics pendant que je joue (Ctrl pour utiliser l'overlay)",
         "t_in_game": "🎮 En jeu, tes clics passent à travers l'overlay. Maintiens Ctrl dessus pour l'utiliser.",
@@ -1061,6 +1101,7 @@ TEXTS = {
         "c_you_on": "Ты → он: убийства {k}, финалы {f}", "c_them_on": "Он → ты: убийства {k}, финалы {f}",
         "c_note": "Заметка", "c_note_ph": "например: рашит мид, хорошо бриджит, тимится с…",
         "c_save": "Сохранить", "c_close": "Закрыть",
+        "t_listed": "👥 {n} игроков добавлено в очередь /stat",
         "m_chatlog": "Открыть папку с chat_capture.txt",
         "m_game_click": "Пропускать клики во время игры (Ctrl — чтобы пользоваться оверлеем)",
         "t_in_game": "🎮 В игре клики проходят сквозь оверлей. Держи Ctrl над ним, чтобы им пользоваться.",
@@ -2389,6 +2430,9 @@ class Overlay(QWidget):
         return menu
 
     def handle_saved(self):
+        if self.tracker.listed:
+            self.show_toast(self.t("t_listed", n=sum(self.tracker.listed)), color="#81c995", ms=4000)
+            self.tracker.listed.clear()
         if self.tracker.saved:
             self.share_outbox.update(self.tracker.saved)    # your /stat results go to the community
             names = ", ".join(self.tracker.saved[-3:])
@@ -2524,8 +2568,8 @@ class Overlay(QWidget):
         self.table.setVisible(has_rows and not self.compact)
         self.empty.setVisible(not has_rows and not self.compact)
 
-        s = self.tracker.session
-        self.session_lbl.setText(self.t(
+        s = self.tracker.session_view()
+        self.session_lbl.setText(("📊 " if s.get("from_stat") else "") + self.t(
             "session", mins=int((time.time() - s["start"]) / 60), kills=s["kills"], finals=s["finals"],
             fkdr=fmt(ratio(s["finals"], s["final_deaths"])), beds=s["beds"], wins=s["wins"], games=s["games"]))
         self.queue = self.tracker.lookup_queue()
