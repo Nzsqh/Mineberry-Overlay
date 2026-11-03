@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QSizeGrip, QSlider, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 GITHUB_REPO = "Nzsqh/Mineberry-Overlay"
 IS_WINDOWS = sys.platform.startswith("win")
 
@@ -776,7 +776,7 @@ TEXTS = {
         "columns": {"player": "Player", "trust": "Trust", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "finals": "Finals",
                     "wins": "Wins", "games": "Games", "met": "Met", "game": "Game"},
         "tip_log": "Choose the latest.log file", "tip_lang": "Language", "tip_settings": "Settings",
-        "tip_compact": "Collapse / expand", "tip_close": "Close",
+        "tip_compact": "Collapse / expand the table", "tip_minimize": "Minimize to the taskbar", "tip_close": "Close",
         "tip_copy": "Copies the next /stat command. Paste it in chat in the lobby (Ctrl+V).",
         "tip_opacity": "Opacity", "tip_update": "A new version is available",
         "empty": "Waiting for a game… Players will show up here.",
@@ -839,7 +839,7 @@ TEXTS = {
         "columns": {"player": "Joueur", "trust": "Confiance", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "finals": "Finals",
                     "wins": "Wins", "games": "Games", "met": "Vu", "game": "Partie"},
         "tip_log": "Choisir le fichier latest.log", "tip_lang": "Langue", "tip_settings": "Réglages",
-        "tip_compact": "Réduire / agrandir", "tip_close": "Fermer",
+        "tip_compact": "Replier / déplier le tableau", "tip_minimize": "Réduire dans la barre des tâches", "tip_close": "Fermer",
         "tip_copy": "Copie la prochaine commande /stat. Colle-la dans le chat au lobby (Ctrl+V).",
         "tip_opacity": "Opacité", "tip_update": "Une nouvelle version est disponible",
         "empty": "En attente d'une partie… Les joueurs apparaîtront ici.",
@@ -902,7 +902,7 @@ TEXTS = {
         "columns": {"player": "Игрок", "trust": "Доверие", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "finals": "Финалы",
                     "wins": "Победы", "games": "Игры", "met": "Встр.", "game": "Матч"},
         "tip_log": "Выбрать файл latest.log", "tip_lang": "Язык", "tip_settings": "Настройки",
-        "tip_compact": "Свернуть / развернуть", "tip_close": "Закрыть",
+        "tip_compact": "Скрыть / показать таблицу", "tip_minimize": "Свернуть в панель задач", "tip_close": "Закрыть",
         "tip_copy": "Копирует следующую команду /stat. Вставь её в чат в лобби (Ctrl+V).",
         "tip_opacity": "Прозрачность", "tip_update": "Доступна новая версия",
         "empty": "Ожидание игры… Здесь появятся игроки.",
@@ -1009,6 +1009,46 @@ def flag_icon(lang, w=21, h=14):
     p.drawRect(0, 0, w - 1, h - 1)
     p.end()
     return QIcon(pm)
+
+
+# 16×16 pixel-art cherry (L/l leaf, S stem, R berry, D berry shade, H highlight)
+CHERRY_GRID = [
+    "................", "..........lLL...", ".........lLLLL..", "........S.lLL...",
+    ".......S.S......", "......S...S.....", ".....S.....S....", "....S.......SS..",
+    "...S.......RRRR.", "..RRRR....RHRRRR", ".RHRRRR...RHRRRD", ".RHRRRD...RRRRRD",
+    ".RRRRRD...RRRRDD", ".RRRRDD....DDDD.", "..DDDD..........", "................",
+]
+ICON_COLORS = {"L": "#ffffff", "l": "#ffffff", "S": "#ffffff", "R": "#ffffff", "D": "#ffe3ec", "H": "#ffc2d6"}
+
+
+def icon_pixmap(size):
+    """The app icon: a white pixel cherry on a berry-pink rounded square."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#c2185b"))
+    radius = size * 0.22
+    p.drawRoundedRect(0, 0, size, size, radius, radius)
+    p.setRenderHint(QPainter.Antialiasing, False)
+    cell = size / 18                     # 16 cells + a 1-cell margin each side
+    for y, row in enumerate(CHERRY_GRID):
+        for x, ch in enumerate(row):
+            if ch in ICON_COLORS:
+                p.fillRect(QRect(round((x + 1) * cell), round((y + 0.9) * cell),
+                                 max(1, round((x + 2) * cell) - round((x + 1) * cell)),
+                                 max(1, round((y + 1.9) * cell) - round((y + 0.9) * cell))),
+                           QColor(ICON_COLORS[ch]))
+    p.end()
+    return pm
+
+
+def app_icon():
+    icon = QIcon()
+    for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+        icon.addPixmap(icon_pixmap(size))
+    return icon
 
 
 def color_icon(hex_color, size=10):
@@ -1533,7 +1573,9 @@ class Overlay(QWidget):
         self.community.set_url(cfg.get("community_api"))
 
         self.setWindowTitle("MineBerry Overlay")
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        # A normal top-level window (not Qt.Tool): it gets a taskbar button and can be minimized.
+        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setWindowIcon(app_icon())
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setFont(QFont("Segoe UI", 9))
 
@@ -1571,11 +1613,13 @@ class Overlay(QWidget):
             lambda: self.settings_menu.exec(self.b_settings.mapToGlobal(self.b_settings.rect().bottomLeft())))
         self.b_log = QPushButton("📂", objectName="icon")
         self.b_log.clicked.connect(self.choose_log)
-        self.b_compact = QPushButton("–", objectName="icon")
+        self.b_compact = QPushButton("▴", objectName="icon")
         self.b_compact.clicked.connect(self.toggle_compact)
+        self.b_minimize = QPushButton("–", objectName="icon")
+        self.b_minimize.clicked.connect(self.showMinimized)
         self.b_close = QPushButton("✕", objectName="icon")
         self.b_close.clicked.connect(self.close)
-        for b in (self.b_update, self.b_lang, self.b_settings, self.b_log, self.b_compact, self.b_close):
+        for b in (self.b_update, self.b_lang, self.b_settings, self.b_log, self.b_compact, self.b_minimize, self.b_close):
             head.addWidget(b)
         lay.addLayout(head)
 
@@ -1671,6 +1715,7 @@ class Overlay(QWidget):
         self.b_update.setToolTip(self.t("tip_update"))
         self.b_log.setToolTip(self.t("tip_log"))
         self.b_compact.setToolTip(self.t("tip_compact"))
+        self.b_minimize.setToolTip(self.t("tip_minimize"))
         self.b_close.setToolTip(self.t("tip_close"))
         self.b_copy.setToolTip(self.t("tip_copy"))
         self.slider.setToolTip(self.t("tip_opacity"))
@@ -1788,6 +1833,11 @@ class Overlay(QWidget):
         self.hotkeys.register(hk.get("screenshot"), self.manual_screenshot)
 
     def toggle_visible(self):
+        if self.isMinimized():
+            self.user_hidden = False
+            self.showNormal()
+            self.raise_()
+            return
         self.user_hidden = not self.user_hidden
         self.update_visibility()
 
@@ -2121,14 +2171,29 @@ class Overlay(QWidget):
     def toggle_compact(self):
         self.compact = not self.compact
         self.footer.setVisible(not self.compact)
-        self.b_compact.setText("+" if self.compact else "–")
+        self.b_compact.setText("▾" if self.compact else "▴")
         if self.compact:
             self._full_h = self.height()
             self.toast.setVisible(False)
-            self.resize(self.width(), 44)
+        self.refresh()                  # hides the table first, so the window can really shrink
+        if self.compact:
+            QTimer.singleShot(0, lambda: self.resize(self.width(), self.minimumSizeHint().height()))
         else:
-            self.resize(self.width(), getattr(self, "_full_h", 380))
-        self.refresh()
+            self.resize(self.width(), getattr(self, "_full_h", 390))
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if IS_WINDOWS and not getattr(self, "_minbox", False):
+            # Frameless windows lack the minimize style: without it, clicking the
+            # taskbar button can't minimize / restore the overlay.
+            try:
+                hwnd = int(self.winId())
+                user32 = ctypes.windll.user32
+                style = user32.GetWindowLongW(hwnd, -16)
+                user32.SetWindowLongW(hwnd, -16, style | 0x00020000 | 0x00080000)  # WS_MINIMIZEBOX | WS_SYSMENU
+                self._minbox = True
+            except Exception:
+                pass
 
     # -- dragging ---------------------------------------------------------------
     def mousePressEvent(self, e):
@@ -2169,7 +2234,14 @@ def main():
         save_config(cfg)
 
     log = args.log or cfg.get("log_path") or find_log()
+    if IS_WINDOWS:
+        try:   # own taskbar group and icon instead of Python's
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Nzsqh.MineBerryOverlay")
+        except Exception:
+            pass
     app = QApplication(sys.argv)
+    app.setApplicationName("MineBerry Overlay")
+    app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)   # dialogs closing must not quit the app
     db = StatsDB(DB_PATH)
     tracker = Tracker(cfg, db)

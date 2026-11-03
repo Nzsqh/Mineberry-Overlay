@@ -104,7 +104,8 @@ Options: `--log PATH` to force a log file, `--lang en|fr|ru` to set the language
 | `Home` *(Windows)* | Turn click-through on / off |
 | `End` *(Windows)* | Take an evidence screenshot |
 | Bottom-right corner | Resize |
-| `–` / `+` | Compact mode |
+| `▴` / `▾` | Collapse the table to the header bar |
+| `–` | Minimize to the taskbar |
 | Flag 🇬🇧 🇫🇷 🇷🇺 | Change the interface language |
 | 📂 | Pick `latest.log` manually |
 | Slider | Opacity |

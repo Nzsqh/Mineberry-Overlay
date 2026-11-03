@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.4.1] - 2026-11-03
+
+### Added
+- App icon (pixel cherry) in the taskbar, the window and the `.exe`.
+- **–** button minimizes the overlay to the taskbar; the `Insert` shortcut restores it.
+
+### Fixed
+- The overlay now has its own taskbar button (it was a hidden tool window).
+- Collapsing the table (▴ / ▾) now shrinks the window to the header bar, without an empty area.
+
 ## [0.4.0] - 2026-11-03
 
 ### Added

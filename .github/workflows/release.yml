@@ -31,7 +31,7 @@ jobs:
         run: pip install -r requirements.txt pyinstaller
 
       - name: Build the executable
-        run: pyinstaller --noconsole --onefile --name MineBerryOverlay mineberry_overlay.py
+        run: pyinstaller --noconsole --onefile --icon assets/icon.ico --name MineBerryOverlay mineberry_overlay.py
 
       - uses: actions/upload-artifact@v4
         with:
