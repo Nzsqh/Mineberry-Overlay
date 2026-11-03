@@ -1,10 +1,25 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - 2026-11-03
 
 ### Added
 - Interface available in English, French and Russian, switched from a flag button in the top bar (remembered in `config.json`, defaults to the system language, `--lang` option).
 - Russian variants of the in-game message rules.
+- Player tags (friend, dangerous, cheater, teamer) and personal notes, from a right-click on a player.
+- Alerts (banner + sound) when a player above an FKDR threshold or with an alert tag joins.
+- Encounter history: games shared, kills and finals between you and each player.
+- Team detection from the colour of names, table grouped by team.
+- Player card on double-click: stats with ranks, encounters, tag and note.
+- Progression chart from your own `/stat` history.
+- Import a friend's `stats.db` (newest stats win, your tags and notes are kept).
+- Global shortcuts on Windows: show / hide (`Insert`) and click-through (`Home`).
+- Click-through mode and auto-hide when Minecraft isn't focused.
+- Five themes and a column picker.
+- Update notice when a new release is published on GitHub.
+- Automated tests (pytest) running on GitHub Actions for Linux and Windows.
+
+### Changed
+- `stats.db` gains new columns and a `history` table; older databases are migrated automatically.
 
 ## [0.1.0] - 2026-11-03
 

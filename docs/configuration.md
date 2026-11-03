@@ -9,10 +9,19 @@
 | `log_path` | `""` | Path to `latest.log`. Empty = auto-detect. |
 | `username` | `""` | Your username. Empty = read from the log (`Setting user: …`). |
 | `language` | `""` | Interface language: `"en"`, `"fr"` or `"ru"`. Empty = system language. Also changeable with the flag button. |
+| `theme` | `"dark"` | `dark`, `midnight`, `berry`, `oled` or `glass`. Also in ⚙ → Theme. |
 | `opacity` | `0.92` | Window opacity (0.3 to 1). |
 | `window` | `{x, y, w, h}` | Position and size, remembered on close. |
 | `stale_days` | `7` | After this many days, a player goes back into the `/stat` queue. |
 | `capture_chat` | `true` | Copies chat to `chat_capture.txt` (useful for calibration). |
+| `hidden_columns` | `[]` | Columns to hide: `fkdr`, `wlr`, `kdr`, `finals`, `wins`, `games`, `met`, `game`. Also by right-clicking the column titles. |
+| `alert_fkdr` | `3.0` | Alert when a player with at least this FKDR joins. `0` turns FKDR alerts off. |
+| `alert_sound` | `true` | Play a sound with alerts. |
+| `auto_hide` | `false` | Hide the overlay when Minecraft isn't the active window (Windows). |
+| `game_window_keywords` | `["Minecraft", "Lunar Client", "Badlion"]` | Window title words that count as "the game" for `auto_hide`. Add yours if your launcher has another title. |
+| `hotkeys` | `{"toggle": "Insert", "click_through": "Home"}` | Global shortcuts (Windows). Examples: `"F10"`, `"Ctrl+Shift+O"`, `"Alt+Numpad1"`. Restart the overlay after a change. |
+| `check_updates` | `true` | Check GitHub for a new version on launch. |
+| `team_color_ignore` | `["7", "f", "r"]` | Minecraft colour codes that are not team colours (grey, white, reset). |
 
 ## Colours
 
@@ -62,9 +71,18 @@ Example that only replaces the join rule:
 
 Minecraft colour codes (`§a`, `§l`…) are stripped before parsing, so you don't need to account for them.
 
+## Tags
+
+| Tag | Icon | Triggers an alert |
+|---|---|---|
+| Friend | ★ | no |
+| Dangerous | ⚠ | yes |
+| Cheater | ☠ | yes |
+| Teamer | ⚑ | yes |
+
 ## Generated files
 
 | File | Contents |
 |---|---|
-| `stats.db` | SQLite database of players (stats, leaderboard ranks, last update, times encountered) |
+| `stats.db` | SQLite database: players (stats, leaderboard ranks, last update, times met, kills between you, tag, note) and the history of every `/stat` result |
 | `chat_capture.txt` | Timestamped chat, without colour codes |

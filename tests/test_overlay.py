@@ -1,0 +1,193 @@
+"""Tests for the log parsing, the database and the game tracking (no window is opened)."""
+import copy
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import mineberry_overlay as mo  # noqa: E402
+
+SAMPLE = Path(__file__).with_name("sample.log")
+
+
+@pytest.fixture
+def cfg():
+    c = copy.deepcopy(mo.DEFAULT_CONFIG)
+    c["capture_chat"] = False
+    return c
+
+
+@pytest.fixture
+def db(tmp_path):
+    return mo.StatsDB(tmp_path / "stats.db")
+
+
+def replay(cfg, db, path=SAMPLE):
+    tracker = mo.Tracker(cfg, db)
+    for line in mo.LogTailer(path, replay=True).poll():
+        tracker.feed(line)
+    tracker.flush_stat()
+    return tracker
+
+
+# -- helpers -----------------------------------------------------------------
+def test_to_int_and_duration():
+    assert mo.to_int("3,983") == 3983
+    assert mo.to_int("9 100") == 9100
+    assert mo.parse_duration("28 d 17 h 0 min 11 sec") == 28 * 86400 + 17 * 3600 + 11
+
+
+def test_ratio():
+    assert mo.ratio(10, 4) == 2.5
+    assert mo.ratio(5, 0) == 5.0
+    assert mo.ratio(None, 3) is None
+
+
+def test_hotkey_parsing():
+    assert mo.parse_hotkey("F8") == (0, 0x77)
+    assert mo.parse_hotkey("Ctrl+Shift+O") == (0x2 | 0x4, ord("O"))
+    assert mo.parse_hotkey("Insert") == (0, 0x2D)
+    assert mo.parse_hotkey("nonsense")[1] is None
+
+
+def test_version_compare():
+    assert mo.version_tuple("0.10.0") > mo.version_tuple("0.9.9")
+    assert mo.version_tuple("v1.0") > mo.version_tuple("0.2.0")
+
+
+def test_every_language_has_every_key():
+    for lang, texts in mo.TEXTS.items():
+        missing = set(mo.TEXTS["en"]) - set(texts)
+        assert not missing, f"{lang} is missing {missing}"
+        assert set(texts["columns"]) == set(mo.COLUMN_KEYS)
+
+
+def test_russian_plurals():
+    assert mo.plural_key("ru", 1) == "queue_one"
+    assert mo.plural_key("ru", 3) == "queue_few"
+    assert mo.plural_key("ru", 11) == "queue_many"
+    assert mo.plural_key("ru", 22) == "queue_few"
+
+
+# -- /stat ---------------------------------------------------------------------
+def test_stat_block_is_saved(cfg, db):
+    replay(cfg, db)
+    st = db.get("yoelmc")   # case-insensitive
+    assert st["display"] == "yoelMC"
+    assert st["kills"] == 3983 and st["final_deaths"] == 2594 and st["wins"] == 388
+    assert st["time_sec"] == 28 * 86400 + 17 * 3600 + 11
+    fkdr, wlr, kdr = mo.player_ratios(st)
+    assert round(fkdr, 2) == 0.48 and round(wlr, 3) == 0.079
+
+
+def test_ranks_are_saved(cfg, db):
+    replay(cfg, db)
+    import json
+    ranks = json.loads(db.get("yoelMC")["ranks"])
+    assert ranks["finals"] == 15943 and ranks["final_deaths"] == 157
+
+
+# -- game tracking ---------------------------------------------------------------
+def test_players_kills_and_finals(cfg, db):
+    tr = replay(cfg, db)
+    assert tr.username == "xNzsqh_"
+    names = {r["name"] for r in tr.rows()}
+    assert names == {"xNzsqh_", "yoelMC", "Sweaty_God", "NoobDu93", "Inconnu_42", "PvPmaster"}
+    g = tr.game
+    assert g["sweaty_god"]["kills"] == 3 and g["sweaty_god"]["finals"] == 1 and g["sweaty_god"]["beds"] == 1
+    assert g["noobdu93"]["final_dead"] and g["inconnu_42"]["final_dead"]
+    assert tr.session["kills"] == 1 and tr.session["finals"] == 1 and tr.session["deaths"] == 1
+    assert tr.session["games"] == 1
+
+
+def test_teams_from_colour_codes(cfg, db):
+    tr = replay(cfg, db)
+    g = tr.game
+    assert g["sweaty_god"]["team"] == "c"
+    assert g["xnzsqh_"]["team"] == "9" and g["yoelmc"]["team"] == "9"
+    assert g["noobdu93"]["team"] == "a"
+    rows = tr.rows()
+    assert rows[0]["team"] == "9"          # your own team comes first
+    assert [r["team"] for r in rows].index("c") < [r["team"] for r in rows].index("a")  # most dangerous next
+
+
+def test_encounters(cfg, db):
+    replay(cfg, db)
+    assert db.get("Inconnu_42")["my_finals"] == 1
+    assert db.get("Sweaty_God")["their_kills"] == 1
+    assert db.get("yoelMC")["seen_count"] == 1
+
+
+def test_alert_on_strong_player(cfg, db):
+    tr = replay(cfg, db)
+    alerted = [name for name, _ in tr.alerts]
+    assert "Sweaty_God" in alerted        # FKDR 7 >= 3
+    assert "yoelMC" not in alerted and "xNzsqh_" not in alerted
+
+
+def test_alert_on_tag(cfg, db):
+    db.set_tag("PvPmaster", "cheater")
+    tr = replay(cfg, db)
+    assert ("PvPmaster", ("tag", "cheater")) in tr.alerts
+
+
+def test_tags_and_notes(db):
+    db.set_tag("Someone", "friend")
+    db.set_note("Someone", "  plays with me  ")
+    st = db.get("someone")
+    assert st["tag"] == "friend" and st["note"] == "plays with me"
+    db.set_tag("Someone", None)
+    assert db.get("Someone")["tag"] is None
+
+
+def test_lookup_queue(cfg, db):
+    tr = replay(cfg, db)
+    queue = tr.lookup_queue()
+    assert set(queue) == {"Inconnu_42", "PvPmaster"}   # the others already have stats
+
+
+# -- database --------------------------------------------------------------------
+def test_history_only_keeps_changes(db):
+    stats = {k: 1 for k in mo.STAT_KEYS}
+    db.save_stats("Me", stats, {}, ts=1)
+    db.save_stats("Me", stats, {}, ts=2)
+    db.save_stats("Me", {**stats, "wins": 2}, {}, ts=3)
+    assert [h["ts"] for h in db.history("me")] == [1, 3]
+
+
+def test_merge_keeps_newest_and_my_tags(tmp_path, db):
+    db.save_stats("Shared", {k: 1 for k in mo.STAT_KEYS}, {}, ts=100)
+    db.set_tag("Shared", "danger")
+    friend = mo.StatsDB(tmp_path / "friend.db")
+    friend.save_stats("Shared", {k: 5 for k in mo.STAT_KEYS}, {}, ts=200)    # newer
+    friend.save_stats("OnlyFriend", {k: 3 for k in mo.STAT_KEYS}, {}, ts=50)
+    friend.con.close()
+    assert db.merge(tmp_path / "friend.db") == 2
+    assert db.get("Shared")["kills"] == 5 and db.get("Shared")["tag"] == "danger"
+    assert db.get("OnlyFriend")["wins"] == 3
+    assert db.merge(tmp_path / "friend.db") == 0    # nothing newer the second time
+
+
+def test_merge_rejects_other_files(tmp_path, db):
+    other = sqlite3.connect(tmp_path / "other.db")
+    other.execute("CREATE TABLE stuff (x INT)")
+    other.commit()
+    other.close()
+    with pytest.raises(ValueError):
+        db.merge(tmp_path / "other.db")
+
+
+def test_migration_from_v01(tmp_path):
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.execute("""CREATE TABLE players (name TEXT PRIMARY KEY COLLATE NOCASE, display TEXT,
+                   kills INT, deaths INT, finals INT, final_deaths INT, games INT, wins INT, beds INT,
+                   time_sec INT, ranks TEXT, updated REAL, seen_count INT DEFAULT 0, last_seen REAL)""")
+    con.execute("INSERT INTO players (name, display, kills) VALUES ('Old', 'Old', 7)")
+    con.commit()
+    con.close()
+    db = mo.StatsDB(path)
+    db.set_tag("Old", "friend")
+    assert db.get("Old")["kills"] == 7 and db.get("Old")["tag"] == "friend"

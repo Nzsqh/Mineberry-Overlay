@@ -9,6 +9,7 @@
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-c2185b)
 ![Status](https://img.shields.io/badge/status-beta-f6a04d)
+[![Tests](https://github.com/Nzsqh/Mineberry-Overlay/actions/workflows/tests.yml/badge.svg)](https://github.com/Nzsqh/Mineberry-Overlay/actions/workflows/tests.yml)
 
 <img src="assets/preview.png" alt="Overlay preview" width="560">
 
@@ -27,7 +28,7 @@ This overlay works around that cleanly: it **only reads your log file**, remembe
 
 | | |
 |---|---|
-| 🎯 **Game table** | Every player in your game, sorted by threat level |
+| 🎯 **Game table** | Every player in your game, grouped by team and sorted by threat level |
 | 📊 **Computed ratios** | FKDR, WLR, KDR, finals, wins, games |
 | 🌈 **Colour coding** | From grey (beginner) to purple (sweat), based on FKDR |
 | ⚔️ **Live tracking** | Kills, final kills and beds broken during the game, eliminated players struck through |
@@ -37,6 +38,17 @@ This overlay works around that cleanly: it **only reads your log file**, remembe
 | 🪟 **Unobtrusive overlay** | Transparent, always on top, draggable, resizable, compact mode |
 | 🔍 **Log auto-detection** | Minecraft, TLauncher, Lunar Client, Badlion |
 | 🌍 **3 languages** | 🇬🇧 English, 🇫🇷 Français, 🇷🇺 Русский, switched with one click on the flag |
+| 🏷️ **Tags and notes** | Mark players as ★ friend, ⚠ dangerous, ☠ cheater or ⚑ teamer, with your own notes |
+| 🔔 **Alerts** | Sound + banner when a sweat or a tagged player joins your waiting room |
+| 🤝 **Encounter history** | How many times you met someone, and who killed whom |
+| 🎨 **Team colours** | Players grouped by team, your team first, the most dangerous team next |
+| 🪪 **Player card** | Double-click a player: full stats, leaderboard ranks, encounters, tag and note |
+| 📉 **Your progression** | FKDR and WLR chart built from your own `/stat` over time |
+| 🔄 **Database merge** | Import a friend's `stats.db`: the most recent stats win, your tags stay yours |
+| ⌨️ **Global shortcuts** | Show / hide and click-through without leaving the game (Windows) |
+| 👻 **Click-through & auto-hide** | Clicks go through the overlay; it can hide when Minecraft isn't focused |
+| 🖌️ **Themes & columns** | Dark, Midnight, Berry, OLED black, Glass; pick the columns you want |
+| ⬆️ **Update notice** | The overlay tells you when a new version is out on GitHub |
 
 ## 📦 Installation
 
@@ -81,12 +93,44 @@ Options: `--log PATH` to force a log file, `--lang en|fr|ru` to set the language
 | Control | Action |
 |---|---|
 | Click and drag | Move the overlay |
+| **Double-click** a player | Open their player card |
+| **Right-click** a player | Tag them, open their card, copy `/stat` |
+| **Right-click** the column titles | Show / hide columns |
+| ⚙ | Settings: theme, columns, alerts, click-through, auto-hide, progression, import, updates |
+| `Insert` *(Windows)* | Show / hide the overlay from anywhere |
+| `Home` *(Windows)* | Turn click-through on / off |
 | Bottom-right corner | Resize |
 | `–` / `+` | Compact mode |
 | Flag 🇬🇧 🇫🇷 🇷🇺 | Change the interface language |
 | 📂 | Pick `latest.log` manually |
 | Slider | Opacity |
 | ● green / red | Log found / not found |
+
+### Tags, notes and player cards
+
+Right-click a player to give them a tag, or double-click to open their card: stats with leaderboard ranks, how many times you met, kills between you two, and a free note. Tagged players show their icon in the table, and **⚠ / ☠ / ⚑** players trigger an alert when they join your game.
+
+<img src="assets/features.png" alt="Player card and progression chart" width="100%">
+
+### Alerts
+
+When someone with an FKDR at or above your threshold (3 by default) or a ⚠ / ☠ / ⚑ tag joins the waiting room, a banner appears at the top of the overlay with a sound. Change the threshold or turn sounds off in ⚙.
+
+### Your progression
+
+`/stat` yourself in the lobby after each session (the queue reminds you twice a day). Every result is a point on the chart in **⚙ → My progression**.
+
+### Sharing a database
+
+Your friend sends you their `stats.db`, you pick **⚙ → Import a friend's database**. For each player the most recent stats are kept, and your own tags, notes and encounters are never touched.
+
+### Shortcuts, click-through and auto-hide *(Windows)*
+
+- `Insert` shows or hides the overlay, even while you're in game.
+- `Home` toggles **click-through**: the overlay stays visible but your clicks go to the game behind it.
+- **⚙ → Hide when Minecraft isn't focused** hides the overlay as soon as you alt-tab.
+
+Both keys can be changed in `config.json` (`hotkeys`).
 
 ### Languages
 
@@ -100,6 +144,9 @@ Click the flag in the top bar to switch between **English**, **Français** and *
 - **`?`**: player not in your database yet, `/stat` them in the lobby.
 - **~~✝ Name~~**: eliminated (final kill).
 - **Game**: kills `k`, finals `f` and beds 🛏 in the current game.
+- **Met**: how many games you've shared with this player.
+- **Coloured square**: the player's team (from the colour of their name in kill messages).
+- **★ ⚠ ☠ ⚑**: your tags. Hover a name to see your note and your kill history with them.
 
 ## ⚙️ Configuration
 
@@ -111,17 +158,20 @@ Everything lives in `config.json`, created on first launch. Details in **[docs/c
 |---|---|
 | Reading `/stat` | ✅ Matches the real server format |
 | Stats database, overlay, session | ✅ Working |
-| In-game messages (joins, kills, beds) | 🟡 Assumed formats, to be confirmed |
+| Tags, notes, cards, progression, merge, themes | ✅ Working |
+| In-game messages (joins, kills, beds) and team colours | 🟡 Assumed formats, to be confirmed |
 
 MineBerry's in-game messages aren't all known yet. The overlay saves chat to `chat_capture.txt` so they can be calibrated: **[docs/calibration.md](docs/calibration.md)** explains how to help.
 
 ## 🗺️ Roadmap
 
-- [ ] Calibrate in-game messages against real logs
-- [ ] Team and colour detection
-- [ ] Merge `stats.db` databases between friends
-- [ ] Global hotkey to show / hide
-- [ ] Player blacklist / whitelist with notes
+- [ ] Calibrate in-game messages and team colours against real logs
+- [x] Team and colour detection
+- [x] Merge `stats.db` databases between friends
+- [x] Global hotkey to show / hide
+- [x] Player blacklist / whitelist with notes
+- [ ] Shortcut editor in the settings menu
+- [ ] Shared online database between friends
 
 ## ❓ FAQ
 
@@ -129,6 +179,18 @@ MineBerry's in-game messages aren't all known yet. The overlay saves chat to `ch
 <summary><b>Can I get banned for this?</b></summary>
 
 The overlay **doesn't touch the game**: no mod, no injection, no commands sent automatically. It only reads a text file that Minecraft writes itself. That said, every server has its own rules: if in doubt, ask the staff on the [MineBerry Discord](https://discord.gg/38BpaBT).
+</details>
+
+<details>
+<summary><b>Click-through is on and I can't click the overlay anymore</b></summary>
+
+Press `Home` again (or the key set in `config.json`). On other systems than Windows, restart the overlay: click-through is never kept between launches.
+</details>
+
+<details>
+<summary><b>The shortcuts don't work</b></summary>
+
+Another app may already use `Insert` or `Home`. Change them in `config.json`, e.g. `"hotkeys": {"toggle": "Ctrl+Shift+O", "click_through": "F10"}`, then restart the overlay.
 </details>
 
 <details>
@@ -146,7 +208,7 @@ Click 📂 and select your launcher's `latest.log`, in the `logs` folder of your
 <details>
 <summary><b>How do I share my database with friends?</b></summary>
 
-Send them your `stats.db` file. Automatic merging is on the roadmap.
+Send them your `stats.db` file; they import it with **⚙ → Import a friend's database**.
 </details>
 
 ## 🤝 Contributing

@@ -7,25 +7,39 @@ local database (stats.db) and shows them in a small transparent window
 that stays on top of the game.
 
 Run:      python mineberry_overlay.py
-Options:  --log PATH    use a specific log file
-          --replay      re-read the whole log from the start (for testing)
+Options:  --log PATH       use a specific log file
+          --lang en|fr|ru  interface language
+          --replay         re-read the whole log from the start (for testing)
 """
 import argparse
 import json
 import os
 import re
 import sqlite3
+import string
 import sys
+import threading
 import time
+import urllib.request
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QLocale, QPoint, QRect
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QIcon, QPainter, QPen, QPixmap, QPolygon
-from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
-    QPushButton, QSizeGrip, QSlider, QTableWidget, QTableWidgetItem,
-    QVBoxLayout, QWidget,
+from PySide6.QtCore import QAbstractNativeEventFilter, QLocale, QPoint, QPointF, QRect, Qt, QTimer, QUrl
+from PySide6.QtGui import (
+    QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QPainter, QPainterPath, QPen, QPixmap,
 )
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QMenu,
+    QPlainTextEdit, QPushButton, QSizeGrip, QSlider, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+)
+
+__version__ = "0.2.0"
+GITHUB_REPO = "Nzsqh/Mineberry-Overlay"
+IS_WINDOWS = sys.platform.startswith("win")
+
+if IS_WINDOWS:
+    import ctypes
+    import ctypes.wintypes
+    import winsound
 
 # --------------------------------------------------------------------------
 # Paths and configuration
@@ -42,10 +56,19 @@ DEFAULT_CONFIG = {
     "log_path": "",            # empty = auto-detect
     "username": "",            # empty = read from "Setting user:" in the log
     "language": "",            # "en", "fr" or "ru" (empty = system language)
+    "theme": "dark",           # dark, midnight, berry, oled, glass
     "opacity": 0.92,
-    "window": {"x": 40, "y": 40, "w": 560, "h": 360},
+    "window": {"x": 40, "y": 40, "w": 600, "h": 380},
+    "hidden_columns": [],      # e.g. ["kdr", "met"]
     "stale_days": 7,           # after this, a player's stats need refreshing
     "capture_chat": True,      # writes every chat line to chat_capture.txt
+    "alert_fkdr": 3.0,         # alert when a player at or above this FKDR joins (0 = off)
+    "alert_sound": True,
+    "auto_hide": False,        # hide the overlay when Minecraft isn't the active window (Windows)
+    "game_window_keywords": ["Minecraft", "Lunar Client", "Badlion"],
+    "hotkeys": {"toggle": "Insert", "click_through": "Home"},  # Windows only
+    "check_updates": True,
+    "team_color_ignore": ["7", "f", "r"],  # colour codes that are not team colours
     # FKDR colour thresholds: [threshold, colour]
     "fkdr_colors": [
         [0.0, "#9aa0a6"], [0.5, "#e8eaed"], [1.0, "#fdd663"],
@@ -89,6 +112,22 @@ LABEL_TO_KEY = {
 }
 STAT_KEYS = ["kills", "deaths", "finals", "final_deaths", "games", "wins", "beds", "time_sec"]
 
+# Player tags: key -> (glyph, colour). Tags in ALERT_TAGS trigger an alert.
+TAGS = {
+    "friend": ("★", "#81c995"),
+    "danger": ("⚠", "#f6a04d"),
+    "cheater": ("☠", "#f28b82"),
+    "teamer": ("⚑", "#fdd663"),
+}
+ALERT_TAGS = {"danger", "cheater", "teamer"}
+
+# Minecraft colour codes, used for team colours
+MC_COLORS = {
+    "0": "#000000", "1": "#0000AA", "2": "#00AA00", "3": "#00AAAA", "4": "#AA0000",
+    "5": "#AA00AA", "6": "#FFAA00", "7": "#AAAAAA", "8": "#555555", "9": "#5555FF",
+    "a": "#55FF55", "b": "#55FFFF", "c": "#FF5555", "d": "#FF55FF", "e": "#FFFF55", "f": "#FFFFFF",
+}
+
 
 def deep_merge(base, extra):
     out = dict(base)
@@ -116,7 +155,9 @@ def load_config():
 
 # Only these keys are written automatically: "patterns" only end up in
 # config.json if you add them yourself (to override the defaults).
-SAVED_KEYS = ("log_path", "username", "language", "opacity", "window", "stale_days", "capture_chat")
+SAVED_KEYS = ("log_path", "username", "language", "theme", "opacity", "window", "hidden_columns",
+              "stale_days", "capture_chat", "alert_fkdr", "alert_sound", "auto_hide", "hotkeys",
+              "check_updates")
 
 
 def save_config(cfg):
@@ -205,6 +246,12 @@ class LogTailer:
 # Local database
 # --------------------------------------------------------------------------
 class StatsDB:
+    EXTRA_COLUMNS = {
+        "tag": "TEXT", "note": "TEXT", "first_seen": "REAL",
+        "my_kills": "INT DEFAULT 0", "my_finals": "INT DEFAULT 0",
+        "their_kills": "INT DEFAULT 0", "their_finals": "INT DEFAULT 0",
+    }
+
     def __init__(self, path):
         self.con = sqlite3.connect(str(path))
         self.con.row_factory = sqlite3.Row
@@ -220,13 +267,27 @@ class StatsDB:
                 last_seen REAL
             )"""
         )
+        existing = {r[1] for r in self.con.execute("PRAGMA table_info(players)")}
+        for col, decl in self.EXTRA_COLUMNS.items():   # migrate databases from v0.1
+            if col not in existing:
+                self.con.execute(f"ALTER TABLE players ADD COLUMN {col} {decl}")
+        self.con.execute(
+            f"""CREATE TABLE IF NOT EXISTS history (
+                name TEXT COLLATE NOCASE, ts REAL, {", ".join(k + " INT" for k in STAT_KEYS)}
+            )"""
+        )
+        self.con.execute("CREATE INDEX IF NOT EXISTS history_name ON history(name, ts)")
         self.con.commit()
 
     def get(self, name):
         r = self.con.execute("SELECT * FROM players WHERE name = ?", (name,)).fetchone()
         return dict(r) if r else None
 
-    def save_stats(self, name, stats, ranks):
+    def ensure(self, name):
+        self.con.execute("INSERT OR IGNORE INTO players (name, display) VALUES (?, ?)", (name, name))
+
+    def save_stats(self, name, stats, ranks, ts=None):
+        ts = ts or time.time()
         vals = [stats.get(k) for k in STAT_KEYS]
         self.con.execute(
             f"""INSERT INTO players (name, display, {", ".join(STAT_KEYS)}, ranks, updated)
@@ -234,32 +295,96 @@ class StatsDB:
                 ON CONFLICT(name) DO UPDATE SET display = excluded.display,
                 {", ".join(f"{k} = excluded.{k}" for k in STAT_KEYS)},
                 ranks = excluded.ranks, updated = excluded.updated""",
-            [name, name, *vals, json.dumps(ranks), time.time()],
+            [name, name, *vals, json.dumps(ranks), ts],
         )
+        last = self.con.execute(
+            f"SELECT {', '.join(STAT_KEYS)} FROM history WHERE name = ? ORDER BY ts DESC LIMIT 1", (name,)
+        ).fetchone()
+        if last is None or [last[k] for k in STAT_KEYS] != vals:   # only keep real changes
+            self.con.execute(
+                f"INSERT INTO history (name, ts, {', '.join(STAT_KEYS)}) VALUES (?, ?, {', '.join('?' * len(STAT_KEYS))})",
+                [name, ts, *vals],
+            )
         self.con.commit()
 
     def mark_seen(self, name):
         now = time.time()
         self.con.execute(
-            """INSERT INTO players (name, display, seen_count, last_seen) VALUES (?, ?, 1, ?)
-               ON CONFLICT(name) DO UPDATE SET seen_count = seen_count + 1, last_seen = excluded.last_seen""",
-            (name, name, now),
+            """INSERT INTO players (name, display, seen_count, last_seen, first_seen) VALUES (?, ?, 1, ?, ?)
+               ON CONFLICT(name) DO UPDATE SET seen_count = COALESCE(seen_count, 0) + 1,
+               last_seen = excluded.last_seen, first_seen = COALESCE(first_seen, excluded.first_seen)""",
+            (name, name, now, now),
         )
         self.con.commit()
 
-    def to_lookup(self, stale_days, exclude=(), limit=50):
+    def add_encounter(self, name, my_kills=0, my_finals=0, their_kills=0, their_finals=0):
+        self.ensure(name)
+        self.con.execute(
+            """UPDATE players SET my_kills = COALESCE(my_kills, 0) + ?, my_finals = COALESCE(my_finals, 0) + ?,
+               their_kills = COALESCE(their_kills, 0) + ?, their_finals = COALESCE(their_finals, 0) + ?
+               WHERE name = ?""",
+            (my_kills, my_finals, their_kills, their_finals, name),
+        )
+        self.con.commit()
+
+    def set_tag(self, name, tag):
+        self.ensure(name)
+        self.con.execute("UPDATE players SET tag = ? WHERE name = ?", (tag or None, name))
+        self.con.commit()
+
+    def set_note(self, name, note):
+        self.ensure(name)
+        self.con.execute("UPDATE players SET note = ? WHERE name = ?", ((note or "").strip() or None, name))
+        self.con.commit()
+
+    def to_lookup(self, stale_days, me=None, limit=50):
         limit_ts = time.time() - stale_days * 86400
         rows = self.con.execute(
             """SELECT display FROM players
                WHERE last_seen IS NOT NULL AND (updated IS NULL OR updated < ?)
                ORDER BY last_seen DESC LIMIT ?""",
-            (limit_ts, limit + len(exclude)),
+            (limit_ts, limit + 1),
         ).fetchall()
-        ex = {e.lower() for e in exclude}
-        return [r["display"] for r in rows if r["display"].lower() not in ex][:limit]
+        out = [r["display"] for r in rows if not me or r["display"].lower() != me.lower()][:limit]
+        if me:   # your own /stat feeds the progression chart: ask for it twice a day
+            mine = self.get(me)
+            if not mine or not mine.get("updated") or mine["updated"] < time.time() - 12 * 3600:
+                out.insert(0, me)
+        return out
+
+    def history(self, name):
+        return [dict(r) for r in self.con.execute(
+            "SELECT * FROM history WHERE name = ? ORDER BY ts", (name,)).fetchall()]
 
     def count(self):
         return self.con.execute("SELECT COUNT(*) FROM players WHERE updated IS NOT NULL").fetchone()[0]
+
+    def merge(self, path):
+        """Imports another stats.db: keeps whichever stats are the most recent.
+        Your own tags, notes and encounters are never overwritten."""
+        self.con.commit()
+        self.con.execute("ATTACH DATABASE ? AS other", (str(path),))
+        try:
+            cols = {r[1] for r in self.con.execute("PRAGMA other.table_info(players)")}
+            if not {"name", "updated", *STAT_KEYS} <= cols:
+                raise ValueError("not an overlay database")
+            rows = [dict(r) for r in self.con.execute(
+                f"SELECT name, display, {', '.join(STAT_KEYS)}, ranks, updated FROM other.players "
+                "WHERE updated IS NOT NULL").fetchall()]
+        finally:
+            self.con.execute("DETACH DATABASE other")
+        n = 0
+        for r in rows:
+            mine = self.get(r["name"])
+            if mine and mine.get("updated") and mine["updated"] >= r["updated"]:
+                continue
+            try:
+                ranks = json.loads(r["ranks"] or "{}")
+            except ValueError:
+                ranks = {}
+            self.save_stats(r["display"] or r["name"], {k: r[k] for k in STAT_KEYS}, ranks, ts=r["updated"])
+            n += 1
+        return n
 
 
 # --------------------------------------------------------------------------
@@ -284,6 +409,14 @@ def ratio(a, b):
     return a / b if b else float(a)
 
 
+def player_ratios(st):
+    if not st or st.get("updated") is None:
+        return None, None, None
+    return (ratio(st.get("finals"), st.get("final_deaths")),
+            ratio(st.get("wins"), (st.get("games") or 0) - (st.get("wins") or 0)),
+            ratio(st.get("kills"), st.get("deaths")))
+
+
 class Tracker:
     """Consumes log lines and keeps the current game, session and database up to date."""
 
@@ -297,6 +430,7 @@ class Tracker:
         self.game_started = False
         self.game_ended = False
         self.last_event = 0.0
+        self.alerts = []                # (name, reason) waiting to be shown
         self.session = {"kills": 0, "finals": 0, "deaths": 0, "final_deaths": 0,
                         "beds": 0, "games": 0, "wins": 0, "start": time.time()}
         self.capture = None
@@ -324,25 +458,55 @@ class Tracker:
                 return m
         return None
 
-    # -- game -----------------------------------------------------------------
+    # -- game ----------------------------------------------------------------
     def reset_game(self):
         self.game = {}
         self.game_started = False
         self.game_ended = False
 
-    def add_player(self, name):
+    def add_player(self, name, raw=None):
         key = name.lower()
         if key not in self.game:
-            self.game[key] = {"name": name, "kills": 0, "finals": 0, "beds": 0,
-                              "dead": False, "final_dead": False, "left": False}
+            self.game[key] = {"name": name, "kills": 0, "finals": 0, "beds": 0, "team": None,
+                              "dead": False, "final_dead": False, "left": False, "alert": None}
             self.db.mark_seen(name)
-        self.game[key]["left"] = False
-        return self.game[key]
+            self.check_alert(self.game[key])
+        p = self.game[key]
+        p["left"] = False
+        if raw:
+            team = self.team_of(raw, name)
+            if team:
+                p["team"] = team
+        return p
+
+    def check_alert(self, p):
+        if self.is_me(p["name"]) or self.game_started:
+            return
+        st = self.db.get(p["name"]) or {}
+        fkdr = player_ratios(st)[0]
+        threshold = float(self.cfg.get("alert_fkdr") or 0)
+        if st.get("tag") in ALERT_TAGS:
+            p["alert"] = ("tag", st["tag"])
+        elif threshold > 0 and fkdr is not None and fkdr >= threshold:
+            p["alert"] = ("fkdr", fkdr)
+        if p["alert"]:
+            self.alerts.append((p["name"], p["alert"]))
+
+    def team_of(self, raw, name):
+        """Team = last colour code written right before the player's name."""
+        i = raw.find(name)
+        if i < 0:
+            return None
+        codes = re.findall(r"§([0-9a-fr])", raw[:i], re.I)
+        if not codes:
+            return None
+        c = codes[-1].lower()
+        return None if c in self.cfg.get("team_color_ignore", []) else c
 
     def is_me(self, name):
         return bool(self.username) and name.lower() == self.username.lower()
 
-    # -- log line ----------------------------------------------------------
+    # -- log line --------------------------------------------------------
     def feed(self, line):
         """Returns True if something changed."""
         m = SETUSER_RE.search(line)
@@ -352,7 +516,8 @@ class Tracker:
         m = CHAT_RE.search(line)
         if not m:
             return False
-        text = COLOR_RE.sub("", m.group(1)).strip()
+        raw = m.group(1)
+        text = COLOR_RE.sub("", raw).strip()
         if not text:
             return False
         if self.capture:
@@ -361,10 +526,11 @@ class Tracker:
                 self.capture.flush()
             except OSError:
                 pass
-        return self.handle_chat(text)
+        return self.handle_chat(text, raw)
 
-    def handle_chat(self, text):
+    def handle_chat(self, text, raw=None):
         now = time.time()
+        raw = raw if raw is not None else text
 
         # 1) /stat block
         m = self.match("stat_header", text)
@@ -384,8 +550,8 @@ class Tracker:
                     return self.flush_stat()
                 return False
             changed = self.flush_stat()   # line outside the block: close it
-            return self.handle_game(text, now) or changed
-        return self.handle_game(text, now)
+            return self.handle_game(text, raw, now) or changed
+        return self.handle_game(text, raw, now)
 
     def flush_stat(self):
         if not self.pending_stat:
@@ -397,7 +563,7 @@ class Tracker:
         self.db.save_stats(name, stats, ranks)
         return True
 
-    def handle_game(self, text, now):
+    def handle_game(self, text, raw, now):
         m = self.match("join", text)
         if m:
             name = m.group("player")
@@ -405,9 +571,9 @@ class Tracker:
             stale = now - self.last_event > 300
             if self.game_ended or stale or (self.game_started and count) or (count == 1):
                 self.reset_game()
-            self.add_player(name)
             if self.username:
                 self.add_player(self.username)
+            self.add_player(name, raw)
             self.last_event = now
             return True
 
@@ -431,31 +597,32 @@ class Tracker:
         m = self.match("kill", text)
         if m:
             final = self.match("final_marker", text) is not None
-            victim = self.add_player(m.group("victim"))
+            self.game_started = True
+            victim = self.add_player(m.group("victim"), raw)
             killer_name = m.groupdict().get("killer")
             victim["dead"] = True
             if final:
                 victim["final_dead"] = True
             if killer_name:
-                killer = self.add_player(killer_name)
+                killer = self.add_player(killer_name, raw)
                 killer["kills"] += 1
                 if final:
                     killer["finals"] += 1
-                if self.is_me(killer_name):
+                if self.is_me(killer_name) and not self.is_me(victim["name"]):
                     self.session["kills"] += 1
-                    if final:
-                        self.session["finals"] += 1
+                    self.session["finals"] += int(final)
+                    self.db.add_encounter(victim["name"], my_kills=1, my_finals=int(final))
+                elif self.is_me(victim["name"]):
+                    self.db.add_encounter(killer_name, their_kills=1, their_finals=int(final))
             if self.is_me(victim["name"]):
                 self.session["deaths"] += 1
-                if final:
-                    self.session["final_deaths"] += 1
-            self.game_started = True
+                self.session["final_deaths"] += int(final)
             self.last_event = now
             return True
 
         m = self.match("bed", text)
         if m:
-            p = self.add_player(m.group("player"))
+            p = self.add_player(m.group("player"), raw)
             p["beds"] += 1
             if self.is_me(p["name"]):
                 self.session["beds"] += 1
@@ -470,66 +637,60 @@ class Tracker:
             return True
         return False
 
-    # -- data for the UI ------------------------------------------------------
+    # -- data for the UI -----------
     def rows(self):
         out = []
         for p in self.game.values():
             st = self.db.get(p["name"]) or {}
-            has = st.get("updated") is not None
+            fkdr, wlr, kdr = player_ratios(st)
             out.append({
                 **p,
-                "known": has,
-                "fkdr": ratio(st.get("finals"), st.get("final_deaths")) if has else None,
-                "wlr": ratio(st.get("wins"), (st.get("games") or 0) - (st.get("wins") or 0)) if has else None,
-                "kdr": ratio(st.get("kills"), st.get("deaths")) if has else None,
+                "known": st.get("updated") is not None,
+                "fkdr": fkdr, "wlr": wlr, "kdr": kdr,
                 "s_finals": st.get("finals"), "s_wins": st.get("wins"), "s_games": st.get("games"),
+                "met": st.get("seen_count") or 0,
+                "tag": st.get("tag"), "note": st.get("note"),
+                "my_kills": st.get("my_kills") or 0, "my_finals": st.get("my_finals") or 0,
+                "their_kills": st.get("their_kills") or 0, "their_finals": st.get("their_finals") or 0,
                 "me": self.is_me(p["name"]),
             })
-        out.sort(key=lambda r: (r["final_dead"], r["fkdr"] is None, -(r["fkdr"] or 0)))
+        # Group by team when teams are known: most dangerous team first.
+        threat = {}
+        for r in out:
+            if r["team"] and not r["final_dead"]:
+                threat[r["team"]] = threat.get(r["team"], 0) + (r["fkdr"] or 0)
+        my_team = next((r["team"] for r in out if r["me"]), None)
+
+        def team_rank(r):
+            if not r["team"]:
+                return (2, 0)
+            if r["team"] == my_team:
+                return (0, 0)
+            return (1, -threat.get(r["team"], 0))
+
+        out.sort(key=lambda r: (team_rank(r), r["team"] or "", r["final_dead"],
+                                r["fkdr"] is None, -(r["fkdr"] or 0)))
         return out
 
     def lookup_queue(self):
-        exclude = [self.username] if self.username else []
-        return self.db.to_lookup(self.cfg.get("stale_days", 7), exclude=exclude)
+        return self.db.to_lookup(self.cfg.get("stale_days", 7), me=self.username or None)
 
-
-# --------------------------------------------------------------------------
-# User interface
-# --------------------------------------------------------------------------
-STYLE = """
-#card { background: rgba(14, 15, 20, 225); border: 1px solid rgba(255,255,255,30); border-radius: 12px; }
-QLabel { color: #e8eaed; }
-#title { font-weight: 700; font-size: 13px; letter-spacing: 0.5px; }
-#muted { color: #9aa0a6; font-size: 11px; }
-QPushButton { background: rgba(255,255,255,18); color: #e8eaed; border: none; border-radius: 6px; padding: 4px 9px; font-size: 11px; }
-QPushButton:hover { background: rgba(255,255,255,38); }
-QPushButton#icon { padding: 2px 7px; font-size: 13px; }
-QPushButton#accent { background: #c2185b; font-weight: 600; }
-QPushButton#accent:hover { background: #d81b60; }
-QPushButton:disabled { color: #5f6368; background: rgba(255,255,255,8); }
-QTableWidget { background: transparent; color: #e8eaed; border: none; gridline-color: transparent; font-size: 12px; }
-QTableWidget::item { padding: 2px 6px; border-bottom: 1px solid rgba(255,255,255,12); }
-QHeaderView { background: transparent; border: none; }
-QTableCornerButton::section { background: transparent; border: none; }
-QHeaderView::section { background: transparent; color: #9aa0a6; border: none; border-bottom: 1px solid rgba(255,255,255,30); padding: 4px 6px; font-size: 11px; font-weight: 600; }
-QSlider::groove:horizontal { height: 4px; background: rgba(255,255,255,30); border-radius: 2px; }
-QSlider::handle:horizontal { width: 10px; margin: -4px 0; border-radius: 5px; background: #e8eaed; }
-"""
 
 # --------------------------------------------------------------------------
 # Languages
 # --------------------------------------------------------------------------
 LANGUAGES = {"en": "English", "fr": "Français", "ru": "Русский"}
+COLUMN_KEYS = ["player", "fkdr", "wlr", "kdr", "finals", "wins", "games", "met", "game"]
+THEME_KEYS = ["dark", "midnight", "berry", "oled", "glass"]
 
 TEXTS = {
     "en": {
-        "columns": ["Player", "FKDR", "WLR", "KDR", "Finals", "Wins", "Games", "Game"],
-        "tip_log": "Choose the latest.log file",
-        "tip_lang": "Language",
-        "tip_compact": "Collapse / expand",
-        "tip_close": "Close",
+        "columns": {"player": "Player", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "finals": "Finals",
+                    "wins": "Wins", "games": "Games", "met": "Met", "game": "Game"},
+        "tip_log": "Choose the latest.log file", "tip_lang": "Language", "tip_settings": "Settings",
+        "tip_compact": "Collapse / expand", "tip_close": "Close",
         "tip_copy": "Copies the next /stat command. Paste it in chat in the lobby (Ctrl+V).",
-        "tip_opacity": "Opacity",
+        "tip_opacity": "Opacity", "tip_update": "A new version is available",
         "empty": "Waiting for a game… Players will show up here.",
         "unknown_user": "unknown username",
         "status": "{user} · {n} players in database",
@@ -539,20 +700,42 @@ TEXTS = {
         "queue_one": "{n} player to look up in the lobby",
         "queue_many": "{n} players to look up in the lobby",
         "queue_none": "Every player you met is up to date ✓",
-        "copy": "Copy /stat",
-        "copy_name": "Copy /stat {name}",
-        "copied": "Copied ✓ (Ctrl+V in chat)",
-        "choose_log": "Choose latest.log",
-        "all_files": "All files",
+        "copy": "Copy /stat", "copy_name": "Copy /stat {name}", "copied": "Copied ✓ (Ctrl+V in chat)",
+        "choose_log": "Choose latest.log", "all_files": "All files",
+        "tag_none": "No tag", "tag_friend": "Friend", "tag_danger": "Dangerous",
+        "tag_cheater": "Cheater", "tag_teamer": "Teamer",
+        "alert_fkdr": "⚠ {name} joined — FKDR {fkdr}", "alert_tag": "{glyph} {name} joined — {tag}",
+        "tip_name": "Met {met}× · You → them: {mk} kills, {mf} finals · Them → you: {tk} kills, {tf} finals",
+        "m_theme": "Theme", "theme_dark": "Dark", "theme_midnight": "Midnight", "theme_berry": "Berry",
+        "theme_oled": "OLED black", "theme_glass": "Glass",
+        "m_columns": "Columns", "m_click_through": "Click-through", "m_auto_hide": "Hide when Minecraft isn't focused",
+        "m_alert_sound": "Sound alerts", "m_alert_fkdr": "Alert from FKDR", "m_off": "Off",
+        "m_import": "Import a friend's database…", "m_progress": "My progression…",
+        "m_updates": "Check for updates", "m_github": "GitHub page", "m_hotkeys": "Shortcuts: {toggle} show / hide · {click} click-through",
+        "r_open": "Player card…", "r_tag": "Tag",
+        "t_click_on": "Click-through on — {key} to turn it off", "t_click_off": "Click-through off",
+        "t_click_no_key": "Click-through on — reopen the overlay to turn it off",
+        "t_imported": "{n} players imported", "t_import_fail": "This file isn't an overlay database",
+        "t_update": "Version {v} is available — click ⬆", "t_uptodate": "You're up to date (v{v})",
+        "t_update_fail": "Couldn't check for updates",
+        "c_no_stats": "No stats yet — /stat {name} in the lobby", "c_updated": "Stats from {date}",
+        "c_kills": "Kills", "c_deaths": "Deaths", "c_finals": "Final kills", "c_final_deaths": "Final deaths",
+        "c_games": "Games", "c_wins": "Wins", "c_beds": "Beds broken", "c_time": "Time played",
+        "c_met": "Met {n}× · first seen {first} · last seen {last}", "c_never": "Never met in a game",
+        "c_you_on": "You → them: {k} kills, {f} finals", "c_them_on": "Them → you: {k} kills, {f} finals",
+        "c_note": "Note", "c_note_ph": "e.g. rushes mid, great bridger, teams with…",
+        "c_save": "Save", "c_close": "Close",
+        "p_title": "My progression",
+        "p_need": "Not enough data yet. Do /stat {name} in the lobby after each session: each result is a point on the chart.",
+        "p_since": "Since {date}: +{finals} finals · +{wins} wins · +{games} games · FKDR {a} → {b} · WLR {c} → {d}",
     },
     "fr": {
-        "columns": ["Joueur", "FKDR", "WLR", "KDR", "Finals", "Wins", "Games", "Partie"],
-        "tip_log": "Choisir le fichier latest.log",
-        "tip_lang": "Langue",
-        "tip_compact": "Réduire / agrandir",
-        "tip_close": "Fermer",
+        "columns": {"player": "Joueur", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "finals": "Finals",
+                    "wins": "Wins", "games": "Games", "met": "Vu", "game": "Partie"},
+        "tip_log": "Choisir le fichier latest.log", "tip_lang": "Langue", "tip_settings": "Réglages",
+        "tip_compact": "Réduire / agrandir", "tip_close": "Fermer",
         "tip_copy": "Copie la prochaine commande /stat. Colle-la dans le chat au lobby (Ctrl+V).",
-        "tip_opacity": "Opacité",
+        "tip_opacity": "Opacité", "tip_update": "Une nouvelle version est disponible",
         "empty": "En attente d'une partie… Les joueurs apparaîtront ici.",
         "unknown_user": "pseudo inconnu",
         "status": "{user} · {n} joueurs en base",
@@ -562,20 +745,42 @@ TEXTS = {
         "queue_one": "{n} joueur à chercher au lobby",
         "queue_many": "{n} joueurs à chercher au lobby",
         "queue_none": "Tous les joueurs croisés sont à jour ✓",
-        "copy": "Copier /stat",
-        "copy_name": "Copier /stat {name}",
-        "copied": "Copié ✓ (Ctrl+V dans le chat)",
-        "choose_log": "Choisir latest.log",
-        "all_files": "Tous les fichiers",
+        "copy": "Copier /stat", "copy_name": "Copier /stat {name}", "copied": "Copié ✓ (Ctrl+V dans le chat)",
+        "choose_log": "Choisir latest.log", "all_files": "Tous les fichiers",
+        "tag_none": "Aucun tag", "tag_friend": "Ami", "tag_danger": "Dangereux",
+        "tag_cheater": "Cheateur", "tag_teamer": "Teamer",
+        "alert_fkdr": "⚠ {name} a rejoint — FKDR {fkdr}", "alert_tag": "{glyph} {name} a rejoint — {tag}",
+        "tip_name": "Croisé {met}× · Toi → lui : {mk} kills, {mf} finals · Lui → toi : {tk} kills, {tf} finals",
+        "m_theme": "Thème", "theme_dark": "Sombre", "theme_midnight": "Minuit", "theme_berry": "Berry",
+        "theme_oled": "Noir OLED", "theme_glass": "Verre",
+        "m_columns": "Colonnes", "m_click_through": "Clic à travers", "m_auto_hide": "Masquer quand Minecraft n'est pas au premier plan",
+        "m_alert_sound": "Alertes sonores", "m_alert_fkdr": "Alerte à partir d'un FKDR de", "m_off": "Désactivée",
+        "m_import": "Importer la base d'un pote…", "m_progress": "Ma progression…",
+        "m_updates": "Vérifier les mises à jour", "m_github": "Page GitHub", "m_hotkeys": "Raccourcis : {toggle} afficher / masquer · {click} clic à travers",
+        "r_open": "Fiche joueur…", "r_tag": "Tag",
+        "t_click_on": "Clic à travers activé — {key} pour le désactiver", "t_click_off": "Clic à travers désactivé",
+        "t_click_no_key": "Clic à travers activé — relance l'overlay pour le désactiver",
+        "t_imported": "{n} joueurs importés", "t_import_fail": "Ce fichier n'est pas une base de l'overlay",
+        "t_update": "La version {v} est disponible — clique sur ⬆", "t_uptodate": "Tu es à jour (v{v})",
+        "t_update_fail": "Impossible de vérifier les mises à jour",
+        "c_no_stats": "Pas encore de stats — /stat {name} au lobby", "c_updated": "Stats du {date}",
+        "c_kills": "Kills", "c_deaths": "Morts", "c_finals": "Final kills", "c_final_deaths": "Final morts",
+        "c_games": "Parties", "c_wins": "Victoires", "c_beds": "Lits cassés", "c_time": "Temps de jeu",
+        "c_met": "Croisé {n}× · première fois le {first} · dernière fois le {last}", "c_never": "Jamais croisé en partie",
+        "c_you_on": "Toi → lui : {k} kills, {f} finals", "c_them_on": "Lui → toi : {k} kills, {f} finals",
+        "c_note": "Note", "c_note_ph": "ex : rush mid, bon bridger, team avec…",
+        "c_save": "Enregistrer", "c_close": "Fermer",
+        "p_title": "Ma progression",
+        "p_need": "Pas encore assez de données. Fais /stat {name} au lobby après chaque session : chaque résultat ajoute un point au graphique.",
+        "p_since": "Depuis le {date} : +{finals} finals · +{wins} wins · +{games} parties · FKDR {a} → {b} · WLR {c} → {d}",
     },
     "ru": {
-        "columns": ["Игрок", "FKDR", "WLR", "KDR", "Финалы", "Победы", "Игры", "Матч"],
-        "tip_log": "Выбрать файл latest.log",
-        "tip_lang": "Язык",
-        "tip_compact": "Свернуть / развернуть",
-        "tip_close": "Закрыть",
+        "columns": {"player": "Игрок", "fkdr": "FKDR", "wlr": "WLR", "kdr": "KDR", "finals": "Финалы",
+                    "wins": "Победы", "games": "Игры", "met": "Встр.", "game": "Матч"},
+        "tip_log": "Выбрать файл latest.log", "tip_lang": "Язык", "tip_settings": "Настройки",
+        "tip_compact": "Свернуть / развернуть", "tip_close": "Закрыть",
         "tip_copy": "Копирует следующую команду /stat. Вставь её в чат в лобби (Ctrl+V).",
-        "tip_opacity": "Прозрачность",
+        "tip_opacity": "Прозрачность", "tip_update": "Доступна новая версия",
         "empty": "Ожидание игры… Здесь появятся игроки.",
         "unknown_user": "ник неизвестен",
         "status": "{user} · игроков в базе: {n}",
@@ -586,11 +791,34 @@ TEXTS = {
         "queue_few": "{n} игрока для проверки в лобби",
         "queue_many": "{n} игроков для проверки в лобби",
         "queue_none": "Все встреченные игроки актуальны ✓",
-        "copy": "Копировать /stat",
-        "copy_name": "Копировать /stat {name}",
-        "copied": "Скопировано ✓ (Ctrl+V в чат)",
-        "choose_log": "Выбрать latest.log",
-        "all_files": "Все файлы",
+        "copy": "Копировать /stat", "copy_name": "Копировать /stat {name}", "copied": "Скопировано ✓ (Ctrl+V в чат)",
+        "choose_log": "Выбрать latest.log", "all_files": "Все файлы",
+        "tag_none": "Без метки", "tag_friend": "Друг", "tag_danger": "Опасный",
+        "tag_cheater": "Читер", "tag_teamer": "Тимер",
+        "alert_fkdr": "⚠ {name} зашёл — FKDR {fkdr}", "alert_tag": "{glyph} {name} зашёл — {tag}",
+        "tip_name": "Встречен {met}× · Ты → он: убийства {mk}, финалы {mf} · Он → ты: убийства {tk}, финалы {tf}",
+        "m_theme": "Тема", "theme_dark": "Тёмная", "theme_midnight": "Полночь", "theme_berry": "Ягодная",
+        "theme_oled": "Чёрная OLED", "theme_glass": "Стекло",
+        "m_columns": "Столбцы", "m_click_through": "Клики сквозь окно", "m_auto_hide": "Скрывать, когда Minecraft не активен",
+        "m_alert_sound": "Звуковые оповещения", "m_alert_fkdr": "Оповещать от FKDR", "m_off": "Выкл.",
+        "m_import": "Импортировать базу друга…", "m_progress": "Мой прогресс…",
+        "m_updates": "Проверить обновления", "m_github": "Страница на GitHub", "m_hotkeys": "Клавиши: {toggle} показать / скрыть · {click} клики сквозь окно",
+        "r_open": "Карточка игрока…", "r_tag": "Метка",
+        "t_click_on": "Клики сквозь окно включены — {key}, чтобы выключить", "t_click_off": "Клики сквозь окно выключены",
+        "t_click_no_key": "Клики сквозь окно включены — перезапусти оверлей, чтобы выключить",
+        "t_imported": "Импортировано игроков: {n}", "t_import_fail": "Этот файл не является базой оверлея",
+        "t_update": "Доступна версия {v} — нажми ⬆", "t_uptodate": "У тебя последняя версия (v{v})",
+        "t_update_fail": "Не удалось проверить обновления",
+        "c_no_stats": "Статистики пока нет — /stat {name} в лобби", "c_updated": "Статистика от {date}",
+        "c_kills": "Убийства", "c_deaths": "Смерти", "c_finals": "Финальные убийства", "c_final_deaths": "Финальные смерти",
+        "c_games": "Игры", "c_wins": "Победы", "c_beds": "Сломано кроватей", "c_time": "Время в игре",
+        "c_met": "Встречен {n}× · впервые {first} · последний раз {last}", "c_never": "Ни разу не встречался в игре",
+        "c_you_on": "Ты → он: убийства {k}, финалы {f}", "c_them_on": "Он → ты: убийства {k}, финалы {f}",
+        "c_note": "Заметка", "c_note_ph": "например: рашит мид, хорошо бриджит, тимится с…",
+        "c_save": "Сохранить", "c_close": "Закрыть",
+        "p_title": "Мой прогресс",
+        "p_need": "Пока мало данных. Делай /stat {name} в лобби после каждой сессии: каждый результат — точка на графике.",
+        "p_since": "С {date}: +{finals} финалов · +{wins} побед · +{games} игр · FKDR {a} → {b} · WLR {c} → {d}",
     },
 }
 
@@ -641,6 +869,18 @@ def flag_icon(lang, w=21, h=14):
     return QIcon(pm)
 
 
+def color_icon(hex_color, size=10):
+    pm = QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(QColor(hex_color))
+    p.setPen(QPen(QColor(0, 0, 0, 90), 1))
+    p.drawRoundedRect(0, 0, size - 1, size - 1, 2, 2)
+    p.end()
+    return QIcon(pm)
+
+
 def fmt(v, digits=2):
     if v is None:
         return "?"
@@ -651,14 +891,398 @@ def fmt_int(v, sep=","):
     return "?" if v is None else f"{v:,}".replace(",", sep)
 
 
-MENU_STYLE = """
-QMenu { background: #16171d; color: #e8eaed; border: 1px solid rgba(255,255,255,40); border-radius: 8px; padding: 4px; }
-QMenu::item { padding: 5px 14px 5px 8px; border-radius: 5px; }
-QMenu::item:selected { background: rgba(255,255,255,30); }
-QMenu::icon { padding-left: 6px; }
-"""
+def fmt_duration(sec):
+    if sec is None:
+        return "?"
+    d, rem = divmod(int(sec), 86400)
+    return f"{d} d {rem // 3600} h" if d else f"{rem // 3600} h {rem % 3600 // 60} min"
 
 
+def fmt_date(ts):
+    return time.strftime("%d/%m/%Y", time.localtime(ts)) if ts else "?"
+
+
+def version_tuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3]) or (0,)
+
+
+# --------------------------------------------------------------------------
+# Themes
+# --------------------------------------------------------------------------
+THEMES = {
+    "dark": dict(bg="rgba(14, 15, 20, 225)", solid="#16171d", border="rgba(255,255,255,30)", text="#e8eaed",
+                 muted="#9aa0a6", accent="#c2185b", accent_hover="#d81b60", button="rgba(255,255,255,18)",
+                 button_hover="rgba(255,255,255,38)", line="rgba(255,255,255,12)"),
+    "midnight": dict(bg="rgba(10, 18, 38, 230)", solid="#0e1830", border="rgba(120,160,255,45)", text="#e3ebff",
+                     muted="#8fa3c8", accent="#3b6fe0", accent_hover="#4f80f0", button="rgba(120,160,255,22)",
+                     button_hover="rgba(120,160,255,45)", line="rgba(120,160,255,18)"),
+    "berry": dict(bg="rgba(32, 10, 24, 230)", solid="#2a0d1f", border="rgba(255,120,180,45)", text="#fde7f1",
+                  muted="#c99ab1", accent="#e91e63", accent_hover="#f0417b", button="rgba(255,120,180,22)",
+                  button_hover="rgba(255,120,180,45)", line="rgba(255,120,180,18)"),
+    "oled": dict(bg="rgba(0, 0, 0, 240)", solid="#000000", border="rgba(255,255,255,22)", text="#f1f3f4",
+                 muted="#80868b", accent="#3c4043", accent_hover="#5f6368", button="rgba(255,255,255,14)",
+                 button_hover="rgba(255,255,255,30)", line="rgba(255,255,255,10)"),
+    "glass": dict(bg="rgba(24, 26, 32, 140)", solid="#1b1d23", border="rgba(255,255,255,55)", text="#ffffff",
+                  muted="#c4c7cc", accent="rgba(194,24,91,200)", accent_hover="rgba(216,27,96,230)",
+                  button="rgba(255,255,255,26)", button_hover="rgba(255,255,255,50)", line="rgba(255,255,255,20)"),
+}
+
+STYLE = string.Template("""
+#card { background: $bg; border: 1px solid $border; border-radius: 12px; }
+QDialog { background: $solid; }
+QLabel { color: $text; }
+#title { font-weight: 700; font-size: 13px; letter-spacing: 0.5px; }
+#muted { color: $muted; font-size: 11px; }
+#big { font-size: 18px; font-weight: 700; }
+#toast { background: $button; border-radius: 6px; padding: 4px 8px; font-weight: 600; }
+QPushButton { background: $button; color: $text; border: none; border-radius: 6px; padding: 4px 9px; font-size: 11px; }
+QPushButton:hover { background: $button_hover; }
+QPushButton:checked { background: $accent; }
+QPushButton#icon { padding: 2px 7px; font-size: 13px; }
+QPushButton#accent { background: $accent; font-weight: 600; }
+QPushButton#accent:hover { background: $accent_hover; }
+QPushButton:disabled { color: #5f6368; background: rgba(255,255,255,8); }
+QTableWidget { background: transparent; color: $text; border: none; gridline-color: transparent; font-size: 12px; }
+QTableWidget::item { padding: 2px 6px; border-bottom: 1px solid $line; }
+QHeaderView { background: transparent; border: none; }
+QTableCornerButton::section { background: transparent; border: none; }
+QHeaderView::section { background: transparent; color: $muted; border: none; border-bottom: 1px solid $border; padding: 4px 6px; font-size: 11px; font-weight: 600; }
+QSlider::groove:horizontal { height: 4px; background: $border; border-radius: 2px; }
+QSlider::handle:horizontal { width: 10px; margin: -4px 0; border-radius: 5px; background: $text; }
+QPlainTextEdit { background: $button; color: $text; border: 1px solid $border; border-radius: 6px; padding: 4px; }
+QMenu { background: $solid; color: $text; border: 1px solid $border; border-radius: 8px; padding: 4px; }
+QMenu::item { padding: 5px 16px 5px 10px; border-radius: 5px; }
+QMenu::item:selected { background: $button_hover; }
+QMenu::item:disabled { color: $muted; }
+QMenu::separator { height: 1px; background: $line; margin: 4px 6px; }
+QToolTip { background: $solid; color: $text; border: 1px solid $border; padding: 4px; }
+""")
+
+
+def style_for(theme):
+    return STYLE.substitute(THEMES.get(theme, THEMES["dark"]))
+
+
+# --------------------------------------------------------------------------
+# Global hotkeys (Windows)
+# --------------------------------------------------------------------------
+VK_NAMES = {"insert": 0x2D, "delete": 0x2E, "home": 0x24, "end": 0x23, "pageup": 0x21, "pagedown": 0x22,
+            "pause": 0x13, "scrolllock": 0x91, "space": 0x20, "tab": 0x09}
+
+
+def parse_hotkey(combo):
+    """'Ctrl+Shift+O' -> (modifiers, virtual key)"""
+    mods, vk = 0, None
+    for part in (combo or "").replace(" ", "").split("+"):
+        low = part.lower()
+        if low in ("ctrl", "control"):
+            mods |= 0x2
+        elif low == "alt":
+            mods |= 0x1
+        elif low == "shift":
+            mods |= 0x4
+        elif low == "win":
+            mods |= 0x8
+        elif re.fullmatch(r"f([1-9]|1\d|2[0-4])", low):
+            vk = 0x6F + int(low[1:])
+        elif re.fullmatch(r"numpad\d", low):
+            vk = 0x60 + int(low[-1])
+        elif low in VK_NAMES:
+            vk = VK_NAMES[low]
+        elif len(part) == 1 and part.isalnum():
+            vk = ord(part.upper())
+    return mods, vk
+
+
+class WinHotkeys(QAbstractNativeEventFilter):
+    WM_HOTKEY = 0x0312
+
+    def __init__(self):
+        super().__init__()
+        self.callbacks = {}
+        self.next_id = 0xB0
+
+    def register(self, combo, callback):
+        if not IS_WINDOWS:
+            return False
+        mods, vk = parse_hotkey(combo)
+        if vk is None:
+            return False
+        hid = self.next_id
+        self.next_id += 1
+        if ctypes.windll.user32.RegisterHotKey(None, hid, mods | 0x4000, vk):   # 0x4000 = no repeat
+            self.callbacks[hid] = callback
+            return True
+        print(f"Could not register the {combo} shortcut (already used by another app?)")
+        return False
+
+    def unregister_all(self):
+        if IS_WINDOWS:
+            for hid in self.callbacks:
+                ctypes.windll.user32.UnregisterHotKey(None, hid)
+        self.callbacks.clear()
+
+    def nativeEventFilter(self, event_type, message):
+        try:
+            et = bytes(event_type.data()) if hasattr(event_type, "data") else bytes(event_type)
+            if et.startswith(b"windows"):
+                msg = ctypes.wintypes.MSG.from_address(int(message))
+                if msg.message == self.WM_HOTKEY and msg.wParam in self.callbacks:
+                    QTimer.singleShot(0, self.callbacks[msg.wParam])
+                    return True, 0
+        except Exception:
+            pass
+        return False, 0
+
+
+def foreground_is_game(keywords):
+    """True if the active window is Minecraft (or one of our own windows)."""
+    if not IS_WINDOWS:
+        return True
+    user32 = ctypes.windll.user32
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return True
+    pid = ctypes.wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if pid.value == os.getpid():
+        return True
+    length = user32.GetWindowTextLengthW(hwnd)
+    buf = ctypes.create_unicode_buffer(length + 1)
+    user32.GetWindowTextW(hwnd, buf, length + 1)
+    title = buf.value.lower()
+    return any(k.lower() in title for k in keywords)
+
+
+def play_alert():
+    try:
+        if IS_WINDOWS:
+            winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+        else:
+            QApplication.beep()
+    except Exception:
+        pass
+
+
+# --------------------------------------------------------------------------
+# Update check
+# --------------------------------------------------------------------------
+class UpdateChecker:
+    def __init__(self):
+        self.state = None        # None, "checking", "done", "failed"
+        self.latest = None
+        self.url = f"https://github.com/{GITHUB_REPO}/releases/latest"
+
+    def start(self):
+        if self.state == "checking":
+            return
+        self.state = "checking"
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        try:
+            req = urllib.request.Request(f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
+                                         headers={"User-Agent": "MineBerryOverlay", "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                data = json.load(r)
+            self.latest = (data.get("tag_name") or "").lstrip("vV")
+            self.url = data.get("html_url") or self.url
+            self.state = "done"
+        except Exception:
+            self.state = "failed"
+
+    def newer(self):
+        return self.state == "done" and self.latest and version_tuple(self.latest) > version_tuple(__version__)
+
+
+# --------------------------------------------------------------------------
+# Dialogs
+# --------------------------------------------------------------------------
+class PlayerCard(QDialog):
+    def __init__(self, overlay, name):
+        super().__init__(overlay)
+        self.ov, self.name = overlay, name
+        t = overlay.t
+        db = overlay.tracker.db
+        st = db.get(name) or {"display": name}
+        self.setWindowTitle(name)
+        self.setWindowFlags(Qt.Dialog | Qt.WindowStaysOnTopHint)
+        self.setStyleSheet(style_for(overlay.cfg.get("theme")))
+        self.setMinimumWidth(380)
+        lay = QVBoxLayout(self)
+        lay.setSpacing(8)
+
+        fkdr, wlr, kdr = player_ratios(st)
+        head = QHBoxLayout()
+        title = QLabel(st.get("display") or name, objectName="big")
+        title.setStyleSheet(f"color: {overlay.fkdr_color(fkdr) if fkdr is not None else ''};")
+        head.addWidget(title)
+        head.addStretch(1)
+        ratios = QLabel(f"FKDR <b>{fmt(fkdr)}</b> · WLR <b>{fmt(wlr)}</b> · KDR <b>{fmt(kdr)}</b>")
+        head.addWidget(ratios)
+        lay.addLayout(head)
+
+        # Tags (exclusive buttons)
+        tags = QHBoxLayout()
+        self.tag_buttons = {}
+        for key in [None, *TAGS]:
+            glyph = TAGS[key][0] + " " if key else ""
+            b = QPushButton(glyph + t(f"tag_{key or 'none'}"))
+            b.setCheckable(True)
+            b.setChecked(st.get("tag") == key)
+            b.clicked.connect(lambda _=False, k=key: self.pick_tag(k))
+            self.tag_buttons[key] = b
+            tags.addWidget(b)
+        lay.addLayout(tags)
+
+        # Stats
+        sep = overlay.num_sep()
+        if st.get("updated"):
+            lay.addWidget(QLabel(t("c_updated", date=fmt_date(st["updated"])), objectName="muted"))
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(14)
+            ranks = json.loads(st.get("ranks") or "{}")
+            labels = [("kills", "c_kills"), ("deaths", "c_deaths"), ("finals", "c_finals"),
+                      ("final_deaths", "c_final_deaths"), ("games", "c_games"), ("wins", "c_wins"),
+                      ("beds", "c_beds"), ("time_sec", "c_time")]
+            for i, (key, label) in enumerate(labels):
+                r, c = divmod(i, 2)
+                val = fmt_duration(st.get(key)) if key == "time_sec" else fmt_int(st.get(key), sep)
+                rank = f'  <span style="color:#9aa0a6">#{fmt_int(ranks[key], sep)}</span>' if key in ranks else ""
+                grid.addWidget(QLabel(t(label), objectName="muted"), r, c * 2)
+                grid.addWidget(QLabel(f"<b>{val}</b>{rank}"), r, c * 2 + 1)
+            lay.addLayout(grid)
+        else:
+            lay.addWidget(QLabel(t("c_no_stats", name=name), objectName="muted"))
+
+        # Encounters
+        if st.get("seen_count"):
+            lay.addWidget(QLabel(t("c_met", n=st["seen_count"], first=fmt_date(st.get("first_seen")),
+                                   last=fmt_date(st.get("last_seen")))))
+            lay.addWidget(QLabel(t("c_you_on", k=st.get("my_kills") or 0, f=st.get("my_finals") or 0)
+                                 + "   ·   " + t("c_them_on", k=st.get("their_kills") or 0, f=st.get("their_finals") or 0),
+                                 objectName="muted"))
+        else:
+            lay.addWidget(QLabel(t("c_never"), objectName="muted"))
+
+        # Note
+        lay.addWidget(QLabel(t("c_note"), objectName="muted"))
+        self.note = QPlainTextEdit(st.get("note") or "")
+        self.note.setPlaceholderText(t("c_note_ph"))
+        self.note.setFixedHeight(70)
+        lay.addWidget(self.note)
+
+        btns = QHBoxLayout()
+        b_copy = QPushButton(t("copy_name", name=name))
+        b_copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(f"/stat {name}"))
+        btns.addWidget(b_copy)
+        btns.addStretch(1)
+        b_save = QPushButton(t("c_save"), objectName="accent")
+        b_save.clicked.connect(self.save)
+        b_close = QPushButton(t("c_close"))
+        b_close.clicked.connect(self.reject)
+        btns.addWidget(b_close)
+        btns.addWidget(b_save)
+        lay.addLayout(btns)
+        self.tag = st.get("tag")
+
+    def pick_tag(self, key):
+        self.tag = key
+        for k, b in self.tag_buttons.items():
+            b.setChecked(k == key)
+
+    def save(self):
+        db = self.ov.tracker.db
+        db.set_tag(self.name, self.tag)
+        db.set_note(self.name, self.note.toPlainText())
+        self.ov.refresh()
+        self.accept()
+
+
+class ProgressChart(QWidget):
+    def __init__(self, points, parent=None):
+        super().__init__(parent)
+        self.points = points          # [(ts, fkdr, wlr)]
+        self.setMinimumSize(460, 220)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        m_l, m_r, m_t, m_b = 40, 14, 14, 26
+        w, h = self.width() - m_l - m_r, self.height() - m_t - m_b
+        vals = [v for _, a, b in self.points for v in (a, b) if v is not None]
+        top = max(vals + [1.0]) * 1.15
+        grid_pen = QPen(QColor(255, 255, 255, 25), 1)
+        p.setFont(QFont("Segoe UI", 8))
+        for i in range(5):                                   # horizontal grid + labels
+            y = m_t + h - h * i / 4
+            p.setPen(grid_pen)
+            p.drawLine(m_l, int(y), m_l + w, int(y))
+            p.setPen(QColor("#9aa0a6"))
+            p.drawText(QRect(0, int(y) - 8, m_l - 6, 16), Qt.AlignRight | Qt.AlignVCenter, f"{top * i / 4:.1f}")
+        n = len(self.points)
+
+        def xy(i, v):
+            x = m_l + (w * i / (n - 1) if n > 1 else w / 2)
+            return QPointF(x, m_t + h - h * v / top)
+
+        for idx, color in ((1, "#c2185b"), (2, "#8ab4f8")):   # FKDR, WLR
+            path = QPainterPath()
+            pts = [(i, pt[idx]) for i, pt in enumerate(self.points) if pt[idx] is not None]
+            for j, (i, v) in enumerate(pts):
+                path.moveTo(xy(i, v)) if j == 0 else path.lineTo(xy(i, v))
+            p.setPen(QPen(QColor(color), 2.2))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(path)
+            p.setBrush(QColor(color))
+            for i, v in pts:
+                p.drawEllipse(xy(i, v), 3, 3)
+        p.setPen(QColor("#9aa0a6"))                           # dates
+        for i in sorted({0, n - 1, n // 2}):
+            x = xy(i, 0).x()
+            p.drawText(QRect(int(x) - 40, m_t + h + 6, 80, 16), Qt.AlignCenter, fmt_date(self.points[i][0])[:5])
+        p.setPen(QColor("#c2185b"))                           # legend
+        p.drawText(m_l + 8, m_t + 12, "● FKDR")
+        p.setPen(QColor("#8ab4f8"))
+        p.drawText(m_l + 70, m_t + 12, "● WLR")
+        p.end()
+
+
+class ProgressDialog(QDialog):
+    def __init__(self, overlay):
+        super().__init__(overlay)
+        t = overlay.t
+        me = overlay.tracker.username
+        self.setWindowTitle(t("p_title"))
+        self.setWindowFlags(Qt.Dialog | Qt.WindowStaysOnTopHint)
+        self.setStyleSheet(style_for(overlay.cfg.get("theme")))
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel(t("p_title"), objectName="big"))
+        hist = overlay.tracker.db.history(me) if me else []
+        if len(hist) < 2:
+            msg = QLabel(t("p_need", name=me or "<pseudo>"), objectName="muted")
+            msg.setWordWrap(True)
+            msg.setMinimumWidth(380)
+            lay.addWidget(msg)
+        else:
+            points = [(r["ts"], ratio(r["finals"], r["final_deaths"]),
+                       ratio(r["wins"], (r["games"] or 0) - (r["wins"] or 0))) for r in hist]
+            lay.addWidget(ProgressChart(points))
+            a, b = hist[0], hist[-1]
+            lay.addWidget(QLabel(t("p_since", date=fmt_date(a["ts"]),
+                                   finals=(b["finals"] or 0) - (a["finals"] or 0),
+                                   wins=(b["wins"] or 0) - (a["wins"] or 0),
+                                   games=(b["games"] or 0) - (a["games"] or 0),
+                                   a=fmt(points[0][1]), b=fmt(points[-1][1]),
+                                   c=fmt(points[0][2]), d=fmt(points[-1][2])), objectName="muted"))
+        close = QPushButton(t("c_close"))
+        close.clicked.connect(self.accept)
+        lay.addWidget(close, 0, Qt.AlignRight)
+
+
+# --------------------------------------------------------------------------
+# Overlay window
+# --------------------------------------------------------------------------
 class Overlay(QWidget):
     def __init__(self, cfg, tracker, tailer):
         super().__init__()
@@ -666,12 +1290,18 @@ class Overlay(QWidget):
         self.drag_pos = None
         self.compact = False
         self.queue = []
+        self.row_names = []
+        self.user_hidden = False
+        self.auto_hidden = False
+        self.click_through = False
+        self.updates = UpdateChecker()
+        self.manual_update_check = False
         self.lang = cfg.get("language") if cfg.get("language") in LANGUAGES else system_language()
+        self.hotkeys = WinHotkeys()
 
         self.setWindowTitle("MineBerry Overlay")
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setStyleSheet(STYLE)
         self.setFont(QFont("Segoe UI", 9))
 
         outer = QVBoxLayout(self)
@@ -692,36 +1322,55 @@ class Overlay(QWidget):
         head.addSpacing(6)
         head.addWidget(self.status, 1)
 
+        self.b_update = QPushButton("⬆", objectName="accent")
+        self.b_update.setVisible(False)
+        self.b_update.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self.updates.url)))
         self.b_lang = QPushButton(objectName="icon")
         self.lang_menu = QMenu(self)
-        self.lang_menu.setStyleSheet(MENU_STYLE)
         for code, label in LANGUAGES.items():
             act = self.lang_menu.addAction(flag_icon(code), label)
             act.triggered.connect(lambda _=False, c=code: self.set_language(c))
-        self.b_lang.clicked.connect(
-            lambda: self.lang_menu.exec(self.b_lang.mapToGlobal(self.b_lang.rect().bottomLeft())))
+        self.b_lang.clicked.connect(lambda: self.lang_menu.exec(self.b_lang.mapToGlobal(self.b_lang.rect().bottomLeft())))
+        self.b_settings = QPushButton("⚙", objectName="icon")
+        self.settings_menu = QMenu(self)
+        self.settings_menu.aboutToShow.connect(self.build_settings_menu)
+        self.b_settings.clicked.connect(
+            lambda: self.settings_menu.exec(self.b_settings.mapToGlobal(self.b_settings.rect().bottomLeft())))
         self.b_log = QPushButton("📂", objectName="icon")
         self.b_log.clicked.connect(self.choose_log)
         self.b_compact = QPushButton("–", objectName="icon")
         self.b_compact.clicked.connect(self.toggle_compact)
         self.b_close = QPushButton("✕", objectName="icon")
         self.b_close.clicked.connect(self.close)
-        for b in (self.b_lang, self.b_log, self.b_compact, self.b_close):
+        for b in (self.b_update, self.b_lang, self.b_settings, self.b_log, self.b_compact, self.b_close):
             head.addWidget(b)
         lay.addLayout(head)
 
+        self.toast = QLabel("", objectName="toast")
+        self.toast.setVisible(False)
+        self.toast.setWordWrap(True)
+        self.toast_timer = QTimer(self, singleShot=True)
+        self.toast_timer.timeout.connect(lambda: self.toast.setVisible(False))
+        lay.addWidget(self.toast)
+
         # Table
-        self.table = QTableWidget(0, 8)
+        self.table = QTableWidget(0, len(COLUMN_KEYS))
         self.table.verticalHeader().setVisible(False)
         self.table.setShowGrid(False)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionMode(QTableWidget.NoSelection)
         self.table.setFocusPolicy(Qt.NoFocus)
         self.table.verticalHeader().setDefaultSectionSize(22)
+        self.table.setMouseTracking(True)
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.Stretch)
-        for i in range(1, 8):
+        for i in range(1, len(COLUMN_KEYS)):
             hh.setSectionResizeMode(i, QHeaderView.ResizeToContents)
+        hh.setContextMenuPolicy(Qt.CustomContextMenu)
+        hh.customContextMenuRequested.connect(lambda pos: self.columns_menu().exec(hh.mapToGlobal(pos)))
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self.row_menu)
+        self.table.cellDoubleClicked.connect(lambda row, _c: self.open_card(row))
         lay.addWidget(self.table, 1)
 
         self.empty = QLabel("", objectName="muted")
@@ -753,18 +1402,27 @@ class Overlay(QWidget):
         lay.addWidget(self.footer)
 
         w = cfg.get("window", {})
-        self.setGeometry(w.get("x", 40), w.get("y", 40), w.get("w", 560), w.get("h", 360))
+        self.setGeometry(w.get("x", 40), w.get("y", 40), w.get("w", 600), w.get("h", 380))
         self.setWindowOpacity(cfg.get("opacity", 0.92))
+
+        self.apply_theme()
+        self.apply_columns()
+        self.setup_hotkeys()
+        if cfg.get("check_updates", True):
+            self.updates.start()
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(250)
         self.apply_language()
 
-    # -- language ----------------------------------------------------------------
+    # -- language / theme / columns ---------------------------------------------
     def t(self, key, **kw):
         text = TEXTS[self.lang].get(key, TEXTS["en"].get(key, key))
-        return text.format(**kw) if kw else text
+        return text.format(**kw) if kw and isinstance(text, str) else text
+
+    def num_sep(self):
+        return "," if self.lang == "en" else " "
 
     def set_language(self, code):
         self.lang = code
@@ -775,14 +1433,144 @@ class Overlay(QWidget):
     def apply_language(self):
         self.b_lang.setIcon(flag_icon(self.lang))
         self.b_lang.setToolTip(f'{self.t("tip_lang")} · {LANGUAGES[self.lang]}')
+        self.b_settings.setToolTip(self.t("tip_settings"))
+        self.b_update.setToolTip(self.t("tip_update"))
         self.b_log.setToolTip(self.t("tip_log"))
         self.b_compact.setToolTip(self.t("tip_compact"))
         self.b_close.setToolTip(self.t("tip_close"))
         self.b_copy.setToolTip(self.t("tip_copy"))
         self.slider.setToolTip(self.t("tip_opacity"))
-        self.table.setHorizontalHeaderLabels(self.t("columns"))
+        cols = self.t("columns")
+        self.table.setHorizontalHeaderLabels([cols[k] for k in COLUMN_KEYS])
         self.empty.setText(self.t("empty"))
         self.refresh()
+
+    def set_theme(self, theme):
+        self.cfg["theme"] = theme
+        save_config(self.cfg)
+        self.apply_theme()
+
+    def apply_theme(self):
+        css = style_for(self.cfg.get("theme"))
+        self.setStyleSheet(css)
+        self.lang_menu.setStyleSheet(css)
+        self.settings_menu.setStyleSheet(css)
+
+    def toggle_column(self, key):
+        hidden = set(self.cfg.get("hidden_columns") or [])
+        hidden ^= {key}
+        self.cfg["hidden_columns"] = [k for k in COLUMN_KEYS if k in hidden]
+        save_config(self.cfg)
+        self.apply_columns()
+
+    def apply_columns(self):
+        hidden = set(self.cfg.get("hidden_columns") or [])
+        for i, key in enumerate(COLUMN_KEYS):
+            self.table.setColumnHidden(i, key in hidden and key != "player")
+
+    def columns_menu(self, parent=None):
+        menu = QMenu(self.t("m_columns"), parent or self)
+        menu.setStyleSheet(style_for(self.cfg.get("theme")))
+        hidden = set(self.cfg.get("hidden_columns") or [])
+        cols = self.t("columns")
+        for key in COLUMN_KEYS[1:]:
+            act = menu.addAction(cols[key])
+            act.setCheckable(True)
+            act.setChecked(key not in hidden)
+            act.triggered.connect(lambda _=False, k=key: self.toggle_column(k))
+        return menu
+
+    # -- settings menu --------------------------------------------------------
+    def build_settings_menu(self):
+        m = self.settings_menu
+        m.clear()
+        themes = m.addMenu(self.t("m_theme"))
+        for key in THEME_KEYS:
+            act = themes.addAction(color_icon(THEMES[key]["accent"] if "rgba" not in THEMES[key]["accent"] else "#c2185b"),
+                                   self.t(f"theme_{key}"))
+            act.setCheckable(True)
+            act.setChecked(self.cfg.get("theme") == key)
+            act.triggered.connect(lambda _=False, k=key: self.set_theme(k))
+        m.addMenu(self.columns_menu(m))
+        m.addSeparator()
+
+        act = m.addAction(self.t("m_click_through"))
+        act.setCheckable(True)
+        act.setChecked(self.click_through)
+        act.triggered.connect(lambda: self.set_click_through(not self.click_through))
+        if IS_WINDOWS:
+            act = m.addAction(self.t("m_auto_hide"))
+            act.setCheckable(True)
+            act.setChecked(bool(self.cfg.get("auto_hide")))
+            act.triggered.connect(self.toggle_auto_hide)
+        act = m.addAction(self.t("m_alert_sound"))
+        act.setCheckable(True)
+        act.setChecked(bool(self.cfg.get("alert_sound", True)))
+        act.triggered.connect(lambda: self.set_cfg("alert_sound", not self.cfg.get("alert_sound", True)))
+        alert = m.addMenu(self.t("m_alert_fkdr"))
+        for v in (0, 1, 2, 3, 4, 6, 8):
+            act = alert.addAction(self.t("m_off") if v == 0 else f"≥ {v}")
+            act.setCheckable(True)
+            act.setChecked(float(self.cfg.get("alert_fkdr") or 0) == v)
+            act.triggered.connect(lambda _=False, val=v: self.set_cfg("alert_fkdr", float(val)))
+        m.addSeparator()
+        m.addAction(self.t("m_progress")).triggered.connect(lambda: ProgressDialog(self).exec())
+        m.addAction(self.t("m_import")).triggered.connect(self.import_db)
+        m.addSeparator()
+        m.addAction(self.t("m_updates")).triggered.connect(self.check_updates_now)
+        m.addAction(f'{self.t("m_github")} · v{__version__}').triggered.connect(
+            lambda: QDesktopServices.openUrl(QUrl(f"https://github.com/{GITHUB_REPO}")))
+        if IS_WINDOWS and self.hotkeys.callbacks:
+            hk = self.cfg.get("hotkeys") or {}
+            info = m.addAction(self.t("m_hotkeys", toggle=hk.get("toggle", "?"), click=hk.get("click_through", "?")))
+            info.setEnabled(False)
+
+    def set_cfg(self, key, value):
+        self.cfg[key] = value
+        save_config(self.cfg)
+        self.refresh()
+
+    # -- visibility, click-through, hotkeys ---------------------------------------
+    def setup_hotkeys(self):
+        if not IS_WINDOWS:
+            return
+        QApplication.instance().installNativeEventFilter(self.hotkeys)
+        hk = self.cfg.get("hotkeys") or {}
+        self.hotkeys.register(hk.get("toggle"), self.toggle_visible)
+        self.hotkeys.register(hk.get("click_through"), lambda: self.set_click_through(not self.click_through))
+
+    def toggle_visible(self):
+        self.user_hidden = not self.user_hidden
+        self.update_visibility()
+
+    def toggle_auto_hide(self):
+        self.cfg["auto_hide"] = not self.cfg.get("auto_hide")
+        save_config(self.cfg)
+        if not self.cfg["auto_hide"]:
+            self.auto_hidden = False
+            self.update_visibility()
+
+    def update_visibility(self):
+        want = not self.user_hidden and not self.auto_hidden
+        if want != self.isVisible():
+            self.setVisible(want)
+
+    def set_click_through(self, on):
+        self.click_through = on
+        self.setWindowFlag(Qt.WindowTransparentForInput, on)
+        if not self.user_hidden and not self.auto_hidden:
+            self.show()
+        key = (self.cfg.get("hotkeys") or {}).get("click_through")
+        if on:
+            self.show_toast(self.t("t_click_on", key=key) if self.hotkeys.callbacks else self.t("t_click_no_key"))
+        else:
+            self.show_toast(self.t("t_click_off"))
+
+    def show_toast(self, text, color=None, ms=5000):
+        self.toast.setText(text)
+        self.toast.setStyleSheet(f"color: {color};" if color else "")
+        self.toast.setVisible(not self.compact)
+        self.toast_timer.start(ms)
 
     # -- loop ------------------------------------------------------------------
     def tick(self):
@@ -791,45 +1579,96 @@ class Overlay(QWidget):
             changed |= self.tracker.feed(line)
         if changed:
             self.refresh()
-        elif int(time.time()) % 5 == 0:
+        elif int(time.time() * 4) % 20 == 0:
             self.refresh_status()
+        self.handle_alerts()
+        self.handle_updates()
+        if IS_WINDOWS and self.cfg.get("auto_hide"):
+            hidden = not foreground_is_game(self.cfg.get("game_window_keywords") or [])
+            if hidden != self.auto_hidden:
+                self.auto_hidden = hidden
+                self.update_visibility()
+
+    def handle_alerts(self):
+        if not self.tracker.alerts:
+            return
+        msgs = []
+        for name, (kind, value) in self.tracker.alerts:
+            if kind == "tag":
+                msgs.append(self.t("alert_tag", glyph=TAGS[value][0], name=name, tag=self.t(f"tag_{value}")))
+            else:
+                msgs.append(self.t("alert_fkdr", name=name, fkdr=fmt(value)))
+        self.tracker.alerts.clear()
+        self.show_toast("\n".join(msgs[-3:]), color="#f6a04d", ms=8000)
+        if self.cfg.get("alert_sound", True):
+            play_alert()
+
+    def handle_updates(self):
+        st = self.updates.state
+        if st in ("done", "failed") and getattr(self, "_update_seen", None) != (st, self.updates.latest):
+            self._update_seen = (st, self.updates.latest)
+            newer = self.updates.newer()
+            self.b_update.setVisible(bool(newer))
+            if newer:
+                self.show_toast(self.t("t_update", v=self.updates.latest))
+            elif self.manual_update_check:
+                self.show_toast(self.t("t_update_fail") if st == "failed" else self.t("t_uptodate", v=__version__))
+            self.manual_update_check = False
+
+    def check_updates_now(self):
+        self.manual_update_check = True
+        self._update_seen = None
+        self.updates.start()
 
     def refresh_status(self):
         ok = self.tailer.path is not None and self.tailer.path.exists()
         self.dot.setStyleSheet(f"color: {'#81c995' if ok else '#f28b82'}; font-size: 10px;")
         user = self.tracker.username or self.t("unknown_user")
-        self.status.setText(self.t("status", user=user, n=self.tracker.db.count()) if ok
-                            else self.t("no_log"))
+        self.status.setText(self.t("status", user=user, n=self.tracker.db.count()) if ok else self.t("no_log"))
 
     def refresh(self):
         self.refresh_status()
         rows = self.tracker.rows()
-        sep = "," if self.lang == "en" else "\u202f"  # thin space in FR / RU
+        sep = self.num_sep()
+        self.row_names = [r["name"] for r in rows]
         self.table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             color = QColor(self.fkdr_color(r["fkdr"]))
             name = r["name"] + (f'  ({self.t("you")})' if r["me"] else "")
+            if r["tag"] in TAGS:
+                name = TAGS[r["tag"]][0] + " " + name
             if r["final_dead"]:
                 name = "✝ " + name
             elif r["left"]:
                 name = name + "  ⇠"
             game = f'{r["kills"]}k {r["finals"]}f' + (f' {r["beds"]}🛏' if r["beds"] else "")
-            cells = [name, fmt(r["fkdr"]), fmt(r["wlr"]), fmt(r["kdr"]),
-                     fmt_int(r["s_finals"], sep), fmt_int(r["s_wins"], sep), fmt_int(r["s_games"], sep), game]
-            for c, text in enumerate(cells):
-                item = QTableWidgetItem(text)
+            values = {"player": name, "fkdr": fmt(r["fkdr"]), "wlr": fmt(r["wlr"]), "kdr": fmt(r["kdr"]),
+                      "finals": fmt_int(r["s_finals"], sep), "wins": fmt_int(r["s_wins"], sep),
+                      "games": fmt_int(r["s_games"], sep), "met": f'{r["met"]}×', "game": game}
+            for c, key in enumerate(COLUMN_KEYS):
+                item = QTableWidgetItem(values[key])
                 item.setTextAlignment((Qt.AlignLeft if c == 0 else Qt.AlignRight) | Qt.AlignVCenter)
                 if r["final_dead"]:
                     item.setForeground(QColor("#5f6368"))
                     f = item.font(); f.setStrikeOut(c == 0); item.setFont(f)
                 elif c == 0 and r["me"]:
                     item.setForeground(QColor("#81c995"))
-                elif c in (0, 1):
+                elif c == 0 and r["tag"] in TAGS:
+                    item.setForeground(QColor(TAGS[r["tag"]][1]))
+                elif key in ("player", "fkdr"):
                     item.setForeground(color if r["known"] else QColor("#9aa0a6"))
-                elif c == 7:
+                elif key == "game":
                     item.setForeground(QColor("#fdd663" if r["finals"] else "#9aa0a6"))
-                if c in (0, 1):
+                elif key == "met":
+                    item.setForeground(QColor("#9aa0a6"))
+                if key in ("player", "fkdr"):
                     f = item.font(); f.setBold(True); item.setFont(f)
+                if c == 0:
+                    if r["team"] in MC_COLORS:
+                        item.setIcon(color_icon(MC_COLORS[r["team"]]))
+                    tip = self.t("tip_name", met=r["met"], mk=r["my_kills"], mf=r["my_finals"],
+                                 tk=r["their_kills"], tf=r["their_finals"])
+                    item.setToolTip(tip + (f'\n📝 {r["note"]}' if r["note"] else ""))
                 self.table.setItem(i, c, item)
         has_rows = bool(rows)
         self.table.setVisible(has_rows and not self.compact)
@@ -854,6 +1693,31 @@ class Overlay(QWidget):
                 col = c
         return col
 
+    # -- table interactions -------------------------------------------------------
+    def open_card(self, row):
+        if 0 <= row < len(self.row_names):
+            PlayerCard(self, self.row_names[row]).exec()
+
+    def row_menu(self, pos):
+        row = self.table.rowAt(pos.y())
+        if not 0 <= row < len(self.row_names):
+            return
+        name = self.row_names[row]
+        current = (self.tracker.db.get(name) or {}).get("tag")
+        menu = QMenu(self)
+        menu.setStyleSheet(style_for(self.cfg.get("theme")))
+        menu.addAction(self.t("r_open")).triggered.connect(lambda: self.open_card(row))
+        tags = menu.addMenu(self.t("r_tag"))
+        for key in [None, *TAGS]:
+            label = (TAGS[key][0] + "  " if key else "") + self.t(f"tag_{key or 'none'}")
+            act = tags.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(current == key)
+            act.triggered.connect(lambda _=False, k=key: (self.tracker.db.set_tag(name, k), self.refresh()))
+        menu.addAction(self.t("copy_name", name=name)).triggered.connect(
+            lambda: QGuiApplication.clipboard().setText(f"/stat {name}"))
+        menu.exec(self.table.viewport().mapToGlobal(pos))
+
     # -- actions ---------------------------------------------------------------
     def copy_next(self):
         if not self.queue:
@@ -866,6 +1730,18 @@ class Overlay(QWidget):
         self.refresh()
         self.b_copy.setText(self.t("copied"))
         QTimer.singleShot(1200, self.refresh)
+
+    def import_db(self):
+        path, _ = QFileDialog.getOpenFileName(self, self.t("m_import"), str(Path.home()),
+                                              f'stats.db (*.db);;{self.t("all_files")} (*)')
+        if not path:
+            return
+        try:
+            n = self.tracker.db.merge(path)
+            self.show_toast(self.t("t_imported", n=n), color="#81c995")
+        except Exception:
+            self.show_toast(self.t("t_import_fail"), color="#f28b82")
+        self.refresh()
 
     def choose_log(self):
         start = str(self.tailer.path.parent) if self.tailer.path else str(Path.home())
@@ -883,9 +1759,10 @@ class Overlay(QWidget):
         self.b_compact.setText("+" if self.compact else "–")
         if self.compact:
             self._full_h = self.height()
+            self.toast.setVisible(False)
             self.resize(self.width(), 44)
         else:
-            self.resize(self.width(), getattr(self, "_full_h", 360))
+            self.resize(self.width(), getattr(self, "_full_h", 380))
         self.refresh()
 
     # -- dragging ---------------------------------------------------------------
@@ -906,7 +1783,9 @@ class Overlay(QWidget):
                               "h": getattr(self, "_full_h", g.height()) if self.compact else g.height()}
         self.cfg["opacity"] = self.slider.value() / 100
         save_config(self.cfg)
+        self.hotkeys.unregister_all()
         super().closeEvent(e)
+        QApplication.instance().quit()
 
 
 # --------------------------------------------------------------------------
@@ -915,6 +1794,7 @@ def main():
     ap.add_argument("--log", help="path to latest.log")
     ap.add_argument("--replay", action="store_true", help="re-read the whole log from the start")
     ap.add_argument("--lang", choices=list(LANGUAGES), help="interface language")
+    ap.add_argument("--version", action="version", version=f"MineBerry Overlay {__version__}")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -925,6 +1805,7 @@ def main():
 
     log = args.log or cfg.get("log_path") or find_log()
     app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)   # dialogs closing must not quit the app
     db = StatsDB(DB_PATH)
     tracker = Tracker(cfg, db)
     tailer = LogTailer(log, replay=args.replay)

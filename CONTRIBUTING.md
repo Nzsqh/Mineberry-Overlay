@@ -14,8 +14,9 @@ Open an issue with:
 
 1. Fork the repo and create a branch: `git checkout -b my-feature`
 2. Keep the program in **a single file** (`mineberry_overlay.py`) as long as it's reasonable: it keeps installation simple.
-3. Check that it runs: `python mineberry_overlay.py --log some_test.log --replay`
-4. Open a pull request explaining what it changes.
+3. Run the tests: `pip install pytest` then `python -m pytest tests` (they also run automatically on every push).
+4. Check that it runs: `python mineberry_overlay.py --log tests/sample.log --replay`
+5. Open a pull request explaining what it changes.
 
 ## Golden rule
 
