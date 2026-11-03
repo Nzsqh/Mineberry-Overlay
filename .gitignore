@@ -1,0 +1,16 @@
+# Données personnelles de l'overlay
+stats.db
+config.json
+chat_capture.txt
+*.log
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# PyInstaller
+build/
+dist/
+*.spec
