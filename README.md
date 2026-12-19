@@ -1,59 +1,29 @@
 <div align="center">
 
-# 🍒 MineBerry BedWars Overlay
+# MineBerry BedWars Overlay
 
 **Your opponents' BedWars stats, right on top of your game, on [MineBerry](https://mineberry.org).**
 
-![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
-![PySide6](https://img.shields.io/badge/UI-PySide6-41CD52?logo=qt&logoColor=white)
-![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white)
-![License](https://img.shields.io/badge/license-MIT-c2185b)
-![Status](https://img.shields.io/badge/status-beta-f6a04d)
 [![Tests](https://github.com/Nzsqh/Mineberry-Overlay/actions/workflows/tests.yml/badge.svg)](https://github.com/Nzsqh/Mineberry-Overlay/actions/workflows/tests.yml)
 
 <img src="assets/preview.png" alt="Overlay preview" width="560">
 
 </div>
 
----
+MineBerry has no public API and `/stat` only works in the lobby, so the usual Hypixel overlays don't work there. This one just reads Minecraft's log file: every `/stat` you (or the community) run gets saved to a local database, and the next time you meet those players their stats show up in the overlay.
 
-## ✨ Why?
+What it does:
 
-On Hypixel, stats overlays are everywhere thanks to the official API.
-**MineBerry has no public API**, and the `/stat` command only works in the lobby.
+- lists everyone in your game by team, with FKDR, WLR, KDR, finals, wins, coloured from grey to purple
+- tracks kills, finals and beds live, and your own session stats
+- queues the `/stat` commands to type in the lobby (one click copies the next one)
+- cheat reports with a trust level per player, alerts when a suspect joins, automatic screenshots when one kills you
+- optional community server + Discord bot so everyone shares reports and stats
+- tags, notes, encounter history, a player card on double-click, your FKDR/WLR progression
+- finds the log for any version and launcher (vanilla, Forge, Lunar, Badlion, LabyMod, Prism…)
+- English, French, Russian; a few themes; global hotkeys and click-through on Windows
 
-This overlay works around that cleanly: it **only reads your log file**, remembers every player you run into and builds **your own stats database**. The more you play, the more complete it gets.
-
-## 🚀 Features
-
-| | |
-|---|---|
-| 🎯 **Game table** | Every player in your game, grouped by team and sorted by threat level |
-| 📊 **Computed ratios** | FKDR, WLR, KDR, kills, finals, wins, games |
-| 🌈 **Colour coding** | From grey (beginner) to purple (sweat), based on FKDR |
-| ⚔️ **Live tracking** | Kills, final kills and beds broken during the game, eliminated players struck through |
-| 🗂️ **Local database** | Every `/stat` result is saved to `stats.db`, shareable with friends |
-| 📋 **`/stat` queue** | One button copies the next command to type in the lobby |
-| 📈 **Session stats** | Your kills, finals, FKDR, beds and wins since launch |
-| 🪟 **Unobtrusive overlay** | Transparent, always on top, draggable, resizable, compact mode |
-| 🔍 **Log auto-detection** | Every version (1.8 → latest) and launcher: Minecraft, Forge, LabyMod, TLauncher, Lunar, Badlion, Feather, Prism, MultiMC, CurseForge, Modrinth… It follows the game you launch |
-| 🌍 **3 languages** | 🇬🇧 English, 🇫🇷 Français, 🇷🇺 Русский, switched with one click on the flag |
-| 🚨 **Cheat reports & trust** | Report a player for Movement, Combat or Other: 🟢 → 🟡 → 🟠 → 🔴 trust level, alert when a suspect joins |
-| 🌐 **Community database** | A Discord bot (`/report`) + server shared by everyone: trust levels **and stats** — every `/stat` done by anyone fills everyone's overlay |
-| 📸 **Evidence screenshots** | Your screen is captured automatically when an orange / red suspect kills you, or with one key |
-| 🏷️ **Tags and notes** | Mark players as ★ friend, ⚠ dangerous, ☠ cheater or ⚑ teamer, with your own notes |
-| 🔔 **Alerts** | Sound + banner when a sweat or a tagged player joins your waiting room |
-| 🤝 **Encounter history** | How many times you met someone, and who killed whom |
-| 🎨 **Team colours** | Players grouped by team, your team first, the most dangerous team next |
-| 🪪 **Player card** | Double-click a player: full stats, leaderboard ranks, encounters, tag and note |
-| 📉 **Your progression** | FKDR and WLR chart built from your own `/stat` over time |
-| 🔄 **Database merge** | Import a friend's `stats.db`: the most recent stats win, your tags stay yours |
-| ⌨️ **Global shortcuts** | Show / hide and click-through without leaving the game (Windows) |
-| 👻 **Click-through & auto-hide** | Clicks go through the overlay; it can hide when Minecraft isn't focused |
-| 🖌️ **Themes & columns** | Dark, Midnight, Berry, OLED black, Glass; pick the columns you want |
-| ⬆️ **Update notice** | The overlay tells you when a new version is out on GitHub |
-
-## 📦 Installation
+## Installation
 
 ### Option 1: the executable (easiest)
 
@@ -78,7 +48,7 @@ python mineberry_overlay.py
 Options: `--log PATH` to force a log file, `--lang en|fr|ru` to set the language, `--replay` to re-read the whole log from the start (handy for testing).
 </details>
 
-## 🎮 Usage
+## Usage
 
 > [!IMPORTANT]
 > Run Minecraft in **windowed** or **borderless fullscreen** mode. Nothing can be drawn over the game in exclusive fullscreen.
@@ -205,22 +175,22 @@ Click the flag in the top bar to switch between **English**, **Français** and *
 - **Coloured square**: the player's team (from the colour of their name in kill messages).
 - **★ ⚠ ☠ ⚑**: your tags. Hover a name to see your note and your kill history with them.
 
-## ⚙️ Configuration
+## Configuration
 
 Everything lives in `config.json`, created on first launch. Details in **[docs/configuration.md](docs/configuration.md)**.
 
-## 🧪 Status and calibration
+## Status
 
 | Part | State |
 |---|---|
-| Reading `/stat` | ✅ Matches the real server format |
-| Stats database, overlay, session | ✅ Working |
-| Tags, notes, cards, reports, screenshots, progression, merge, themes | ✅ Working |
-| In-game messages (joins, kills, beds) and team colours | 🟡 Assumed formats, to be confirmed |
+| Reading `/stat` | matches the real server format |
+| Stats database, overlay, session | works |
+| Tags, notes, cards, reports, screenshots, progression, merge, themes | works |
+| In-game messages (joins, kills, beds) and team colours | guessed formats, not confirmed yet |
 
 MineBerry's in-game messages aren't all known yet. The overlay saves chat to `chat_capture.txt` so they can be calibrated: **[docs/calibration.md](docs/calibration.md)** explains how to help.
 
-## 🗺️ Roadmap
+## Roadmap
 
 - [ ] Calibrate in-game messages and team colours against real logs
 - [x] Team and colour detection
@@ -231,7 +201,7 @@ MineBerry's in-game messages aren't all known yet. The overlay saves chat to `ch
 - [x] Community trust database + Discord bot (`/report` command)
 - [ ] Shortcut editor in the settings menu
 
-## ❓ FAQ
+## FAQ
 
 <details>
 <summary><b>Can I get banned for this?</b></summary>
@@ -269,10 +239,10 @@ Hover the dot: it shows which log file is read and how many chat lines were seen
 Send them your `stats.db` file; they import it with **⚙ → Import a friend's database**.
 </details>
 
-## 🤝 Contributing
+## Contributing
 
-Issues and pull requests are welcome. The most useful thing right now: sharing `chat_capture.txt` excerpts for calibration (see [docs/calibration.md](docs/calibration.md)). Guidelines are in [CONTRIBUTING.md](CONTRIBUTING.md).
+Issues and PRs are welcome. What helps most right now is sending `chat_capture.txt` excerpts so the in-game messages can be calibrated ([docs/calibration.md](docs/calibration.md)). Run `python -m pytest tests` before opening a PR.
 
-## 📄 License
+## License
 
 [MIT](LICENSE). Fan project, **not affiliated with MineBerry**, Mojang or Microsoft.

@@ -79,7 +79,7 @@ class TrustStore:
         )
         self.con.commit()
 
-    # -- writing ---------------------------------------------------------------
+    # writing
     def add_report(self, player, reporter_id, reason, comment=None, proof_url=None, now=None):
         """Returns "added", "updated", or an error code:
         "invalid_name", "invalid_reason", "blocked", "daily_limit"."""
@@ -136,7 +136,7 @@ class TrustStore:
     def is_blocked(self, reporter_id):
         return self.con.execute("SELECT 1 FROM blocked WHERE reporter_id = ?", (reporter_id,)).fetchone() is not None
 
-    # -- shared /stat results ----------------------------------------------------
+    # shared /stat results
     @staticmethod
     def clean_stats(stats):
         """-> dict of the 8 counters, or None if anything looks wrong."""
@@ -198,7 +198,7 @@ class TrustStore:
         self.con.commit()
         return n
 
-    # -- players seen in games -------------------------------------------------------
+    # players seen in games
     def add_seen(self, names, client, now=None):
         now = now or time.time()
         if not CLIENT_RE.match(client or ""):
@@ -220,7 +220,7 @@ class TrustStore:
             (now - self.s["wanted_days"] * 86400, now - self.s["stale_days"] * 86400, limit)).fetchall()
         return [r["name"] for r in rows]
 
-    # -- reading ---------------------------------------------------------------
+    # reading
     def level_for(self, reporters):
         return sum(reporters >= t for t in self.s["thresholds"])
 
@@ -256,7 +256,7 @@ class TrustStore:
         return r
 
 
-# -- HTTP API ------------------------------------------------------------------------
+# HTTP API
 def create_app(store, max_posts_per_hour=120):
     """API:
        GET  /                      -> service info

@@ -91,7 +91,7 @@ def test_http_api(store):
     asyncio.run(run())
 
 
-# -- shared stats and wanted players ------------------------------------------------------
+# shared stats and wanted players
 STATS = {"kills": 100, "deaths": 50, "finals": 40, "final_deaths": 20, "games": 30, "wins": 10, "beds": 15, "time_sec": 3600}
 A, B, C = "client-aaaaaaaa", "client-bbbbbbbb", "client-cccccccc"
 

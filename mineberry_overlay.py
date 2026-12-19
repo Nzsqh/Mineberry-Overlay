@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
 MineBerry BedWars Overlay
--------------------------
 Reads Minecraft's latest.log, picks up /stat results, stores them in a
 local database (stats.db) and shows them in a small transparent window
 that stays on top of the game.
@@ -42,9 +41,7 @@ if IS_WINDOWS:
     import ctypes.wintypes
     import winsound
 
-# --------------------------------------------------------------------------
 # Paths and configuration
-# --------------------------------------------------------------------------
 APP_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 CONFIG_PATH = APP_DIR / "config.json"
 DB_PATH = APP_DIR / "stats.db"
@@ -207,9 +204,7 @@ def save_config(cfg):
         print("Could not save config.json:", e)
 
 
-# --------------------------------------------------------------------------
 # Log reading
-# --------------------------------------------------------------------------
 # Folders where launchers keep their Minecraft instances. Each is searched (a few levels deep)
 # for "logs/latest.log", so every version and most launchers are found automatically.
 LAUNCHERS = [
@@ -329,9 +324,7 @@ class LogTailer:
         return out
 
 
-# --------------------------------------------------------------------------
 # Local database
-# --------------------------------------------------------------------------
 class StatsDB:
     EXTRA_COLUMNS = {
         "tag": "TEXT", "note": "TEXT", "first_seen": "REAL",
@@ -431,7 +424,7 @@ class StatsDB:
         self.con.execute("UPDATE players SET note = ? WHERE name = ?", ((note or "").strip() or None, name))
         self.con.commit()
 
-    # -- cheat reports -----------------------------------------------------------
+    # cheat reports
     def add_report(self, name, reason, game_id):
         """One report per player per game: reporting again in the same game only changes the reason."""
         self.ensure(name)
@@ -506,9 +499,7 @@ class StatsDB:
         return n
 
 
-# --------------------------------------------------------------------------
 # Chat parsing
-# --------------------------------------------------------------------------
 def to_int(text):
     digits = re.sub(r"[^\d]", "", text or "")
     return int(digits) if digits else 0
@@ -589,7 +580,7 @@ class Tracker:
                 return m
         return None
 
-    # -- game ----------------------------------------------------------------
+    # game
     def reset_game(self):
         self.game = {}
         self.game_id = f"g{time.time():.0f}"
@@ -671,7 +662,7 @@ class Tracker:
     def is_me(self, name):
         return bool(self.username) and name.lower() == self.username.lower()
 
-    # -- log line --------------------------------------------------------
+    # log line
     def feed(self, line):
         """Returns True if something changed."""
         self.lines_read += 1
@@ -841,7 +832,7 @@ class Tracker:
             s["from_stat"] = True
         return s
 
-    # -- data for the UI -----------
+    # data for the UI
     def rows(self):
         out = []
         for p in self.game.values():
@@ -892,9 +883,7 @@ class Tracker:
         return queue
 
 
-# --------------------------------------------------------------------------
 # Languages
-# --------------------------------------------------------------------------
 LANGUAGES = {"en": "English", "fr": "Français", "ru": "Русский"}
 COLUMN_KEYS = ["player", "trust", "fkdr", "wlr", "kdr", "kills", "finals", "wins", "games", "met", "game"]
 THEME_KEYS = ["dark", "midnight", "berry", "oled", "glass"]
@@ -1269,9 +1258,7 @@ def version_tuple(v):
     return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3]) or (0,)
 
 
-# --------------------------------------------------------------------------
 # Themes
-# --------------------------------------------------------------------------
 THEMES = {
     "dark": dict(bg="rgba(14, 15, 20, 225)", solid="#16171d", border="rgba(255,255,255,30)", text="#e8eaed",
                  muted="#9aa0a6", accent="#c2185b", accent_hover="#d81b60", button="rgba(255,255,255,18)",
@@ -1326,9 +1313,7 @@ def style_for(theme):
     return STYLE.substitute(THEMES.get(theme, THEMES["dark"]))
 
 
-# --------------------------------------------------------------------------
 # Global hotkeys (Windows)
-# --------------------------------------------------------------------------
 VK_NAMES = {"insert": 0x2D, "delete": 0x2E, "home": 0x24, "end": 0x23, "pageup": 0x21, "pagedown": 0x22,
             "pause": 0x13, "scrolllock": 0x91, "space": 0x20, "tab": 0x09}
 
@@ -1432,9 +1417,7 @@ def play_alert():
         pass
 
 
-# --------------------------------------------------------------------------
 # Update check
-# --------------------------------------------------------------------------
 class UpdateChecker:
     def __init__(self):
         self.state = None        # None, "checking", "done", "failed"
@@ -1573,9 +1556,7 @@ class CommunityClient:
             return None
 
 
-# --------------------------------------------------------------------------
 # Dialogs
-# --------------------------------------------------------------------------
 class PlayerCard(QDialog):
     def __init__(self, overlay, name):
         super().__init__(overlay)
@@ -1793,9 +1774,7 @@ class ProgressDialog(QDialog):
         lay.addWidget(close, 0, Qt.AlignRight)
 
 
-# --------------------------------------------------------------------------
 # Overlay window
-# --------------------------------------------------------------------------
 class Overlay(QWidget):
     def __init__(self, cfg, tracker, tailer):
         super().__init__()
@@ -1948,7 +1927,7 @@ class Overlay(QWidget):
         self.scan_username()
         self.apply_language()
 
-    # -- language / theme / columns ---------------------------------------------
+    # language / theme / columns
     def t(self, key, **kw):
         text = TEXTS[self.lang].get(key, TEXTS["en"].get(key, key))
         return text.format(**kw) if kw and isinstance(text, str) else text
@@ -2014,7 +1993,7 @@ class Overlay(QWidget):
             act.triggered.connect(lambda _=False, k=key: self.toggle_column(k))
         return menu
 
-    # -- settings menu --------------------------------------------------------
+    # settings menu
     def build_settings_menu(self):
         m = self.settings_menu
         m.clear()
@@ -2091,7 +2070,7 @@ class Overlay(QWidget):
         save_config(self.cfg)
         self.refresh()
 
-    # -- visibility, click-through, hotkeys ---------------------------------------
+    # visibility, click-through, hotkeys
     def setup_hotkeys(self):
         if not IS_WINDOWS:
             return
@@ -2243,7 +2222,7 @@ class Overlay(QWidget):
         self.toast.setVisible(not self.compact)
         self.toast_timer.start(ms)
 
-    # -- loop ------------------------------------------------------------------
+    # loop
     def tick(self):
         changed = False
         for line in self.tailer.poll():
@@ -2282,7 +2261,7 @@ class Overlay(QWidget):
         if self.cfg.get("alert_sound", True):
             play_alert()
 
-    # -- reports and screenshots --------------------------------------------------
+    # reports and screenshots
     def reason_details(self, reasons):
         return ", ".join(f'{REPORT_REASONS.get(k, "")} {self.t("rs_" + k)} ×{v}'
                          for k, v in sorted(reasons.items(), key=lambda kv: -kv[1]))
@@ -2587,7 +2566,7 @@ class Overlay(QWidget):
                 col = c
         return col
 
-    # -- table interactions -------------------------------------------------------
+    # table interactions
     def open_card(self, row):
         if 0 <= row < len(self.row_names):
             PlayerCard(self, self.row_names[row]).exec()
@@ -2618,7 +2597,7 @@ class Overlay(QWidget):
             lambda: QGuiApplication.clipboard().setText(f"/stat {name}"))
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
-    # -- actions ---------------------------------------------------------------
+    # actions
     def copy_next(self):
         if not self.queue:
             return
@@ -2677,7 +2656,7 @@ class Overlay(QWidget):
             except Exception:
                 pass
 
-    # -- dragging ---------------------------------------------------------------
+    # dragging
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
             self.drag_pos = e.globalPosition().toPoint() - self.frameGeometry().topLeft()
@@ -2702,7 +2681,6 @@ class Overlay(QWidget):
         QApplication.instance().quit()
 
 
-# --------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description="MineBerry BedWars Overlay")
     ap.add_argument("--log", help="path to latest.log")

@@ -195,7 +195,7 @@ def register_commands(bot):
         await interaction.response.send_message(
             f"{n} report(s) removed." if n else "You haven't reported this player.", ephemeral=True)
 
-    # -- moderators (needs the "Manage Messages" permission by default) ----------
+    # moderators (needs the "Manage Messages" permission by default)
     mod = app_commands.Group(name="mod", description="Moderator tools",
                              default_permissions=discord.Permissions(manage_messages=True), guild_only=True)
 

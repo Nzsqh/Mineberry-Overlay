@@ -1,4 +1,4 @@
-# 🧪 Calibrating in-game messages
+# Calibrating in-game messages
 
 MineBerry doesn't document its chat messages. For the overlay to recognise the players in your game, it needs the **exact** text of those messages.
 

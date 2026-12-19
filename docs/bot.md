@@ -1,4 +1,4 @@
-# 🤖 Community bot and trust server
+# Community bot and trust server
 
 The `bot/` folder contains **one Python program** that runs two things:
 

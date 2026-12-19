@@ -1,4 +1,4 @@
-# ⚙️ Configuration
+# Configuration
 
 `config.json` is created next to the program on first launch. You can edit it with any text editor, **with the overlay closed** (it rewrites its settings when it exits).
 

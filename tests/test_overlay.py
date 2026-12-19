@@ -32,7 +32,7 @@ def replay(cfg, db, path=SAMPLE):
     return tracker
 
 
-# -- helpers -----------------------------------------------------------------
+# helpers
 def test_to_int_and_duration():
     assert mo.to_int("3,983") == 3983
     assert mo.to_int("9 100") == 9100
@@ -71,7 +71,7 @@ def test_russian_plurals():
     assert mo.plural_key("ru", 22) == "queue_few"
 
 
-# -- /stat ---------------------------------------------------------------------
+# /stat
 def test_stat_block_is_saved(cfg, db):
     replay(cfg, db)
     st = db.get("yoelmc")   # case-insensitive
@@ -89,7 +89,7 @@ def test_ranks_are_saved(cfg, db):
     assert ranks["finals"] == 15943 and ranks["final_deaths"] == 157
 
 
-# -- game tracking ---------------------------------------------------------------
+# game tracking
 def test_players_kills_and_finals(cfg, db):
     tr = replay(cfg, db)
     assert tr.username == "xNzsqh_"
@@ -148,7 +148,7 @@ def test_lookup_queue(cfg, db):
     assert set(queue) == {"Inconnu_42", "PvPmaster"}   # the others already have stats
 
 
-# -- database --------------------------------------------------------------------
+# database
 def test_history_only_keeps_changes(db):
     stats = {k: 1 for k in mo.STAT_KEYS}
     db.save_stats("Me", stats, {}, ts=1)
@@ -193,7 +193,7 @@ def test_migration_from_v01(tmp_path):
     assert db.get("Old")["kills"] == 7 and db.get("Old")["tag"] == "friend"
 
 
-# -- cheat reports and trust ------------------------------------------------------
+# cheat reports and trust
 def test_trust_levels():
     assert [mo.trust_level(n) for n in range(5)] == [0, 1, 2, 3, 3]
 
@@ -254,7 +254,7 @@ def test_report_uses_current_game(cfg, db):
     assert db.trust("PvPmaster")[0] == 2
 
 
-# -- community trust ------------------------------------------------------------------
+# community trust
 def test_community_level_wins_when_higher(cfg, db):
     tr = replay(cfg, db)
     db.add_report("PvPmaster", "movement", "g1")                       # local: yellow
@@ -296,7 +296,7 @@ def test_community_client_cache():
     assert c.wanted(["A", "B"], refresh=120) == ["B"]
 
 
-# -- log formats ------------------------------------------------------------------------
+# log formats
 def test_multiline_stat_message(cfg, db, tmp_path):
     """Recent versions log a multi-line chat message as one entry: only the first line has [CHAT]."""
     log = tmp_path / "latest.log"
@@ -337,7 +337,7 @@ def test_header_variants(cfg, db):
         assert tr.match("stat_header", header).group("player") == "Abc_1"
 
 
-# -- finding the game log --------------------------------------------------------------
+# finding the game log
 def _log(path, text="[10:00:00] [Client thread/INFO]: Setting user: xNzsqh_\n", age=0):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -379,7 +379,7 @@ def test_modern_log_format_is_read(cfg, db, tmp_path):
     assert tr.username == "xNzsqh_" and db.get("Modern_1")["finals"] == 4
 
 
-# -- sharing with the community server ---------------------------------------------------
+# sharing with the community server
 def test_seen_players_go_to_outbox(cfg, db):
     tr = replay(cfg, db)
     assert tr.seen_outbox == {"yoelMC", "Sweaty_God", "NoobDu93", "Inconnu_42", "PvPmaster"}   # not you
@@ -406,7 +406,7 @@ def test_merge_shared_stats(db):
     assert mo.merge_shared_stats(db, {"name": "X1", "shared": None}) is False
 
 
-# -- kill messages ----------------------------------------------------------------------
+# kill messages
 @pytest.mark.parametrize("line, victim, killer", [
     ("OG_BISHNOI was knocked into the void by eskii111.", "OG_BISHNOI", "eskii111"),
     ("eskii111 was knocked into the void by OG_BISHNOI.", "eskii111", "OG_BISHNOI"),
@@ -440,7 +440,7 @@ def test_bed_line_is_not_a_kill(cfg, db):
     assert "bed" not in tr.game and "green" not in tr.game
 
 
-# -- the real MineBerry format (anonymised excerpt of a Lunar Client 1.8.9 log) -----------
+# the real MineBerry format (anonymised excerpt of a Lunar Client 1.8.9 log)
 MB = Path(__file__).with_name("mineberry.log")
 
 
